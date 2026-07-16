@@ -1,9 +1,11 @@
 export interface AgingRow {
-  company: string;
-  account: string;
-  name: string;
+  company: string; // Entity Code (DATAAREAID)
+  entityName: string; // Legal entity name (if available in staging)
+  parkName: string; // Park name (if available in staging)
+  account: string; // Cust Code (CUSTACCOUNT)
+  name: string; // Cust Name
   balance: number;
-  notDue: number;
+  notDue: number; // "Current"
   b0_30: number;
   b31_60: number;
   b61_90: number;
@@ -22,12 +24,16 @@ export interface Bucket {
   color: string;
 }
 
-/** Aging buckets, ordered oldest-money-last, colored cool → hot. */
+/** Aging buckets, ordered oldest-money-last. Colors follow the Power BI report. */
 export const BUCKETS: Bucket[] = [
-  { key: "notDue", label: "Not Due", color: "#0ea5e9" },
-  { key: "b0_30", label: "0–30 days", color: "#22c55e" },
-  { key: "b31_60", label: "31–60 days", color: "#fbbf24" },
-  { key: "b61_90", label: "61–90 days", color: "#f97316" },
-  { key: "b91_180", label: "91–180 days", color: "#ef4444" },
-  { key: "b180p", label: "180+ days", color: "#991b1b" },
+  { key: "notDue", label: "Current", color: "#38bdf8" },
+  { key: "b0_30", label: "0-30", color: "#075985" },
+  { key: "b31_60", label: "31-60", color: "#fb923c" },
+  { key: "b61_90", label: "61-90", color: "#7e22ce" },
+  { key: "b91_180", label: "91-180", color: "#a78bfa" },
+  { key: "b180p", label: "180+", color: "#e35d6a" },
 ];
+
+export function rowTotal(r: AgingRow): number {
+  return r.notDue + r.b0_30 + r.b31_60 + r.b61_90 + r.b91_180 + r.b180p;
+}

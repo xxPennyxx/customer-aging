@@ -1,0 +1,43 @@
+import { NextRequest, NextResponse } from "next/server";
+import { fetchAging } from "@/lib/db";
+import { verifySession, SESSION_COOKIE } from "@/lib/session";
+import { saveSnapshot, toYmd } from "@/lib/aging-store";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/**
+ * Manual update trigger — run on the last date of every month.
+ * Pulls the full aging dataset from the POWERBI SQL Server (BYOD) and
+ * stores it in agingappDB under the given as-of date (default: today),
+ * replacing any existing data for that date.
+ */
+export async function POST(req: NextRequest) {
+  const session = verifySession(req.cookies.get(SESSION_COOKIE)?.value);
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  let asOf = toYmd(new Date());
+  try {
+    const body = await req.json();
+    if (typeof body?.asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.asOf)) {
+      asOf = body.asOf;
+    }
+  } catch {
+    // no body — use today
+  }
+
+  try {
+    const rows = await fetchAging();
+    const snapshot = saveSnapshot(asOf, rows);
+    return NextResponse.json({ ok: true, snapshot });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Sync failed";
+    console.error("[api/aging/sync]", message);
+    return NextResponse.json(
+      { error: `Could not sync from POWERBI: ${message}` },
+      { status: 502 }
+    );
+  }
+}

@@ -1,12 +1,16 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import { Sun, LogIn, Loader2, ShieldCheck } from "lucide-react";
-import { getMsal, msalConfigured } from "@/lib/msal";
+
+const ssoConfigured = Boolean(
+  process.env.NEXT_PUBLIC_MICROSOFT_CLIENT_ID &&
+    process.env.NEXT_PUBLIC_MICROSOFT_TENANT_ID
+);
 
 const SolarScene = dynamic(() => import("@/components/SolarScene"), {
   ssr: false,
@@ -18,7 +22,13 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [devEmail, setDevEmail] = useState("");
-  const ssoReady = msalConfigured();
+  const ssoReady = ssoConfigured;
+
+  // Surface errors passed back from /api/auth/callback (?error=...)
+  useEffect(() => {
+    const err = new URLSearchParams(window.location.search).get("error");
+    if (err) setError(err);
+  }, []);
 
   useGSAP(
     () => {
@@ -45,22 +55,11 @@ export default function LoginPage() {
     router.refresh();
   }
 
-  async function handleSso() {
+  function handleSso() {
     setBusy(true);
     setError(null);
-    try {
-      const msal = await getMsal();
-      const result = await msal.loginPopup({
-        scopes: ["openid", "profile", "email"],
-        prompt: "select_account",
-      });
-      if (!result.idToken) throw new Error("No ID token returned");
-      await createSession({ idToken: result.idToken });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed");
-    } finally {
-      setBusy(false);
-    }
+    // Full-page redirect: the server runs the OAuth code flow end-to-end.
+    window.location.href = "/api/auth/login";
   }
 
   async function handleDev(e: React.FormEvent) {

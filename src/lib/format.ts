@@ -6,8 +6,20 @@ const inr = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 0,
 });
 
+const num = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+
 export function formatINR(value: number): string {
   return inr.format(value);
+}
+
+/** Plain Indian-grouped integer: 10,02,520 */
+export function formatNum(value: number): string {
+  return num.format(Math.round(value));
+}
+
+/** Value expressed in lakhs, Indian-grouped: 2,570 */
+export function formatLakhs(value: number): string {
+  return num.format(Math.round(value / 1_00_000));
 }
 
 /** Compact: ₹1.24 Cr / ₹36.5 L / ₹8,200 */

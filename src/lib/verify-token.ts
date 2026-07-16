@@ -2,7 +2,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 
 /**
  * Server-side verification of the Azure AD (Entra ID) ID token
- * sent by the MSAL browser client.
+ * obtained via the server-side authorization-code flow.
  */
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
@@ -24,7 +24,8 @@ export interface VerifiedUser {
 }
 
 export async function verifyAzureIdToken(
-  idToken: string
+  idToken: string,
+  expectedNonce?: string
 ): Promise<VerifiedUser> {
   const tenant = process.env.NEXT_PUBLIC_MICROSOFT_TENANT_ID;
   const clientId = process.env.NEXT_PUBLIC_MICROSOFT_CLIENT_ID;
@@ -36,6 +37,10 @@ export async function verifyAzureIdToken(
     issuer: `https://login.microsoftonline.com/${tenant}/v2.0`,
     audience: clientId,
   });
+
+  if (expectedNonce && payload.nonce !== expectedNonce) {
+    throw new Error("Nonce mismatch — please try signing in again");
+  }
 
   const email = extractEmail(payload);
   if (!email) throw new Error("No email claim in token");
