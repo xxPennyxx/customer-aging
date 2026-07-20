@@ -1,4 +1,5 @@
 export interface AgingRow {
+  asOf?: string; // Snapshot date (YYYY-MM-DD) — set when serving multi-month data
   company: string; // Entity Code (DATAAREAID)
   entityName: string; // Legal entity name (if available in staging)
   parkName: string; // Park name (if available in staging)

@@ -21,7 +21,15 @@ export async function POST(req: NextRequest) {
   const ctx = requireAdmin(req);
   if (ctx instanceof NextResponse) return ctx;
 
-  let body: { name?: string; subject?: string; body?: string };
+  let body: {
+    id?: number;
+    name?: string;
+    subject?: string;
+    body?: string;
+    to?: string;
+    cc?: string;
+    bcc?: string;
+  };
   try {
     body = await req.json();
   } catch {
@@ -37,11 +45,18 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+  if (body.id !== undefined && (!Number.isInteger(body.id) || body.id <= 0)) {
+    return NextResponse.json({ error: "Invalid template id" }, { status: 400 });
+  }
 
   const template = saveTemplate({
+    id: body.id,
     name,
     subject,
     body: content,
+    toAddr: body.to,
+    cc: body.cc,
+    bcc: body.bcc,
     createdBy: ctx.session.email,
   });
   return NextResponse.json({ ok: true, template, templates: listTemplates() });

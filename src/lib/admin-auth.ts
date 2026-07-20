@@ -26,6 +26,13 @@ export function requireAdmin(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const role = resolveRole(session);
+  const user = getUser(session.email);
+  if (user && !user.active) {
+    return NextResponse.json(
+      { error: "Your account has been deactivated" },
+      { status: 403 }
+    );
+  }
   if (!isAdmin(session.email)) {
     return NextResponse.json(
       { error: "Admin access required" },

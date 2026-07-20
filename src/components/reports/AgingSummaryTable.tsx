@@ -77,7 +77,7 @@ export default function AgingSummaryTable({ rows }: { rows: AgingRow[] }) {
 
   return (
     <section className="dash-card card p-0">
-      <div className="scrollbar-thin max-h-[calc(100vh-16rem)] overflow-auto">
+      <div className="scrollbar-thin max-h-[calc(100vh-11rem)] overflow-auto">
         <table className="w-full min-w-[980px] text-sm">
           <thead className="sticky top-0 z-10">
             <tr className="bg-stone-100 text-left text-xs font-semibold text-stone-600">
@@ -110,20 +110,20 @@ export default function AgingSummaryTable({ rows }: { rows: AgingRow[] }) {
                   i % 2 ? "bg-stone-50/50" : ""
                 }`}
               >
-                <td className="max-w-[320px] truncate px-3 py-1.5 font-medium">
+                <td className="max-w-[320px] truncate px-3 py-1 font-medium">
                   {a.name}
                 </td>
                 {BUCKETS.map((b) => (
                   <td
                     key={b.key}
-                    className={`px-3 py-1.5 text-right tabular-nums ${
+                    className={`px-3 py-1 text-right tabular-nums ${
                       a[b.key] === 0 ? "text-stone-300" : ""
                     }`}
                   >
                     {formatNum(a[b.key])}
                   </td>
                 ))}
-                <td className="px-3 py-1.5 text-right font-semibold tabular-nums">
+                <td className="px-3 py-1 text-right font-semibold tabular-nums">
                   {formatNum(a.total)}
                 </td>
               </tr>

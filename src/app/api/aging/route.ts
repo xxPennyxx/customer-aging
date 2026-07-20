@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchAging } from "@/lib/db";
 import { verifySession, SESSION_COOKIE } from "@/lib/session";
 import {
-  getParameterDate,
+  getParameterMonths,
   getRows,
   lastMonthEnd,
   listSnapshots,
   resolveSnapshot,
   saveSnapshot,
+  snapshotsForMonths,
+  type SnapshotInfo,
 } from "@/lib/aging-store";
 
 export const runtime = "nodejs";
@@ -26,31 +28,45 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const parameterDate = getParameterDate();
-    let snapshot = resolveSnapshot(parameterDate);
+    const months = getParameterMonths();
 
     // First run: seed agingappDB from POWERBI as of the last month-end.
-    if (!snapshot && listSnapshots().length === 0) {
+    if (listSnapshots().length === 0) {
       const rows = await fetchAging();
-      snapshot = saveSnapshot(lastMonthEnd(), rows);
-      snapshot = resolveSnapshot(parameterDate) ?? snapshot;
+      saveSnapshot(lastMonthEnd(), rows);
     }
 
-    if (!snapshot) {
+    // Selected months → the latest snapshot within each month;
+    // no selection → the latest snapshot overall.
+    let snapshots: SnapshotInfo[];
+    if (months.length > 0) {
+      snapshots = snapshotsForMonths(months);
+    } else {
+      const latest = resolveSnapshot(null);
+      snapshots = latest ? [latest] : [];
+    }
+
+    if (snapshots.length === 0) {
       return NextResponse.json(
         {
           error:
-            "No snapshot available for the selected date. Run an update from the Profile page.",
+            "No snapshot available for the selected month(s). Run an update from the Profile page or pick different months.",
         },
         { status: 404 }
       );
     }
 
+    // Rows from every selected snapshot, tagged with their as-of date.
+    const rows = snapshots.flatMap((s) =>
+      getRows(s.asOf).map((r) => ({ ...r, asOf: s.asOf }))
+    );
+
     return NextResponse.json({
-      rows: getRows(snapshot.asOf),
-      asOf: snapshot.asOf,
-      syncedAt: snapshot.syncedAt,
-      parameterDate,
+      rows,
+      asOf: snapshots[snapshots.length - 1].asOf,
+      asOfList: snapshots.map((s) => s.asOf),
+      syncedAt: snapshots[snapshots.length - 1].syncedAt,
+      months,
     });
   } catch (err) {
     const message =

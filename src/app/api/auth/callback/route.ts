@@ -49,7 +49,13 @@ export async function GET(req: NextRequest) {
 
     recordLogin(user.email, user.name);
     // Register in agingappDB users — new users default to the "user" role.
-    upsertUserLogin(user.email, user.name);
+    const appUser = upsertUserLogin(user.email, user.name);
+    if (!appUser.active) {
+      return loginError(
+        origin,
+        "Your account has been deactivated. Please contact an administrator."
+      );
+    }
 
     const res = NextResponse.redirect(new URL("/", origin));
     res.cookies.set(FLOW_COOKIE, "", { path: "/", maxAge: 0 });

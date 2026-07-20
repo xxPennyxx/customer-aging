@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySession, SESSION_COOKIE } from "@/lib/session";
 import {
-  getParameterDate,
+  getParameterMonths,
   listSnapshots,
-  setParameterDate,
+  setParameterMonths,
 } from "@/lib/aging-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Profile settings: available snapshots + the display parameter date. */
+/** Profile settings: available snapshots + the selected display months. */
 export async function GET(req: NextRequest) {
   const session = verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (!session) {
@@ -17,36 +17,41 @@ export async function GET(req: NextRequest) {
   }
   return NextResponse.json({
     snapshots: listSnapshots(),
-    parameterDate: getParameterDate(),
+    months: getParameterMonths(),
   });
 }
 
-/** Set (or clear with null) the parameter date the app displays. */
+/** Set (or clear with null/[]) the months the app displays. */
 export async function POST(req: NextRequest) {
   const session = verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: { parameterDate?: string | null };
+  let body: { months?: string[] | null };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const pd = body.parameterDate;
-  if (pd !== null && (typeof pd !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(pd))) {
+  const months = body.months;
+  if (
+    months !== null &&
+    months !== undefined &&
+    (!Array.isArray(months) ||
+      months.some((m) => typeof m !== "string" || !/^\d{4}-\d{2}$/.test(m)))
+  ) {
     return NextResponse.json(
-      { error: "parameterDate must be YYYY-MM-DD or null" },
+      { error: "months must be an array of YYYY-MM strings, or null" },
       { status: 400 }
     );
   }
 
-  setParameterDate(pd);
+  setParameterMonths(months ?? null);
   return NextResponse.json({
     ok: true,
-    parameterDate: getParameterDate(),
+    months: getParameterMonths(),
     snapshots: listSnapshots(),
   });
 }

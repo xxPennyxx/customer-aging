@@ -149,26 +149,51 @@ export function getRows(asOf: string): AgingRow[] {
   }));
 }
 
-const PARAMETER_DATE_KEY = "parameter_date";
+const PARAMETER_MONTHS_KEY = "parameter_months";
 
-/** Profile parameter date (YYYY-MM-DD) — which as-of date the app displays. */
-export function getParameterDate(): string | null {
+/**
+ * Selected display months (["YYYY-MM", …]) — the app shows the latest
+ * snapshot within each selected month. Empty = latest snapshot only.
+ */
+export function getParameterMonths(): string[] {
   const row = getDb()
     .prepare(`SELECT value FROM settings WHERE key = ?`)
-    .get(PARAMETER_DATE_KEY) as { value: string | null } | undefined;
-  return row?.value ?? null;
+    .get(PARAMETER_MONTHS_KEY) as { value: string | null } | undefined;
+  if (!row?.value) return [];
+  try {
+    const v = JSON.parse(row.value);
+    return Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }
 
-export function setParameterDate(date: string | null): void {
+export function setParameterMonths(months: string[] | null): void {
   const d = getDb();
-  if (date === null) {
-    d.prepare(`DELETE FROM settings WHERE key = ?`).run(PARAMETER_DATE_KEY);
+  if (!months || months.length === 0) {
+    d.prepare(`DELETE FROM settings WHERE key = ?`).run(PARAMETER_MONTHS_KEY);
   } else {
     d.prepare(
       `INSERT INTO settings (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-    ).run(PARAMETER_DATE_KEY, date);
+    ).run(PARAMETER_MONTHS_KEY, JSON.stringify([...months].sort()));
   }
+}
+
+/** Latest snapshot within each requested month, oldest month first. */
+export function snapshotsForMonths(months: string[]): SnapshotInfo[] {
+  const stmt = getDb().prepare(
+    `SELECT as_of AS asOf, synced_at AS syncedAt, row_count AS rowCount
+     FROM snapshots WHERE as_of LIKE ? ORDER BY as_of DESC LIMIT 1`
+  );
+  const out: SnapshotInfo[] = [];
+  for (const m of [...months].sort()) {
+    const row = stmt.get(`${m}-%`) as SnapshotInfo | undefined;
+    if (row) out.push(row);
+  }
+  return out;
 }
 
 /** Last date of the previous month (e.g. 2026-06-30 when today is 2026-07-16). */

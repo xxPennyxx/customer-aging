@@ -1,263 +1,119 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Check, Moon, Palette, Sun } from "lucide-react";
 import {
-  CalendarDays,
-  Database,
-  DownloadCloud,
-  Loader2,
-  RotateCcw,
-  Save,
-} from "lucide-react";
-
-interface SnapshotInfo {
-  asOf: string;
-  syncedAt: string;
-  rowCount: number;
-}
-
-interface Props {
-  /** Called after the parameter date changes or a sync completes. */
-  onDataChanged: () => void;
-}
-
-function fmtDate(ymd: string): string {
-  const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-}
+  applyTheme,
+  getStoredTheme,
+  THEMES,
+  type ThemeMode,
+} from "@/lib/theme";
 
 /**
- * Profile — controls which as-of date the app displays and the manual
- * month-end update from the POWERBI server into agingappDB.
+ * Profile — appearance settings: Light/Dark mode plus colour themes
+ * (FPEL default + one for each of the 8 Big Bash League teams).
+ * The selection is personal to this browser (saved in localStorage).
  */
-export default function ProfilePage({ onDataChanged }: Props) {
-  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
-  const [parameterDate, setParameterDate] = useState<string | null>(null);
-  const [pickedDate, setPickedDate] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export default function ProfilePage() {
+  const [theme, setTheme] = useState("Solar Daylight");
+  const [mode, setMode] = useState<ThemeMode>("light");
+  const [ready, setReady] = useState(false);
 
-  async function loadProfile() {
-    try {
-      const res = await fetch("/api/aging/profile", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Failed to load profile");
-      setSnapshots(data.snapshots);
-      setParameterDate(data.parameterDate);
-      setPickedDate(data.parameterDate ?? "");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load profile");
-    }
-  }
-
+  // Read the stored selection after mount (avoids SSR mismatch).
   useEffect(() => {
-    loadProfile();
+    const sel = getStoredTheme();
+    setTheme(sel.theme);
+    setMode(sel.mode);
+    setReady(true);
   }, []);
 
-  async function saveParameter(date: string | null) {
-    setSaving(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await fetch("/api/aging/profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parameterDate: date }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Failed to save");
-      setParameterDate(data.parameterDate);
-      setPickedDate(data.parameterDate ?? "");
-      setSnapshots(data.snapshots);
-      setMessage(
-        data.parameterDate
-          ? `Parameter date set — the app now shows aging as of ${fmtDate(
-              data.parameterDate
-            )} (nearest snapshot on or before it).`
-          : "Parameter date cleared — the app shows the latest snapshot."
-      );
-      onDataChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
-    }
+  function pickMode(m: ThemeMode) {
+    setMode(m);
+    applyTheme(theme, m);
   }
 
-  async function syncNow() {
-    setSyncing(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await fetch("/api/aging/sync", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Sync failed");
-      setMessage(
-        `Updated from POWERBI — ${data.snapshot.rowCount} rows stored as of ${fmtDate(
-          data.snapshot.asOf
-        )}.`
-      );
-      await loadProfile();
-      onDataChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sync failed");
-    } finally {
-      setSyncing(false);
-    }
+  function pickTheme(t: string) {
+    setTheme(t);
+    applyTheme(t, mode);
   }
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      {(message || error) && (
-        <div
-          className={`dash-card card p-4 text-sm ${
-            error
-              ? "border-red-100 bg-red-50/80 text-red-800"
-              : "border-emerald-100 bg-emerald-50/80 text-emerald-800"
-          }`}
-        >
-          {error ?? message}
-        </div>
-      )}
-
-      {/* Parameter date */}
+      {/* Mode */}
       <section className="dash-card card space-y-4 p-6">
         <div className="flex items-center gap-2">
-          <CalendarDays size={18} className="text-solar-600" />
-          <h2 className="text-sm font-bold text-daylight-700">
-            Parameter date
-          </h2>
-        </div>
-        <p className="text-xs text-stone-500">
-          Set the as-of date the whole app displays. For example, pick 30
-          April to see aging data as of 30-04. The app uses the nearest
-          stored snapshot on or before this date. Clear it to always show
-          the latest snapshot.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="date"
-            value={pickedDate}
-            onChange={(e) => setPickedDate(e.target.value)}
-            className="rounded-lg border border-solar-200 px-3 py-1.5 text-xs outline-none focus:border-solar-400"
-          />
-          <button
-            onClick={() => pickedDate && saveParameter(pickedDate)}
-            disabled={saving || !pickedDate}
-            className="flex items-center gap-1.5 rounded-lg bg-solar-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-solar-600 disabled:opacity-50"
-          >
-            {saving ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : (
-              <Save size={13} />
-            )}
-            Apply
-          </button>
-          {parameterDate && (
-            <button
-              onClick={() => saveParameter(null)}
-              disabled={saving}
-              className="flex items-center gap-1.5 rounded-lg border border-solar-200 px-3 py-1.5 text-xs text-stone-600 hover:bg-solar-50 disabled:opacity-50"
-            >
-              <RotateCcw size={13} />
-              Clear (show latest)
-            </button>
-          )}
-        </div>
-        <p className="text-[11px] text-stone-400">
-          Current:{" "}
-          {parameterDate
-            ? `showing data as of ${fmtDate(parameterDate)}`
-            : "showing the latest snapshot"}
-        </p>
-      </section>
-
-      {/* Monthly update */}
-      <section className="dash-card card space-y-4 p-6">
-        <div className="flex items-center gap-2">
-          <DownloadCloud size={18} className="text-solar-600" />
-          <h2 className="text-sm font-bold text-daylight-700">
-            Monthly data update
-          </h2>
-        </div>
-        <p className="text-xs text-stone-500">
-          Trigger this on the last date of every month. It pulls the full
-          aging dataset from the POWERBI server (BYOD) and stores it in the
-          app database under today&apos;s date, replacing any existing data
-          for that date.
-        </p>
-        <button
-          onClick={syncNow}
-          disabled={syncing}
-          className="flex items-center gap-1.5 rounded-lg bg-solar-500 px-4 py-2 text-xs font-semibold text-white hover:bg-solar-600 disabled:opacity-50"
-        >
-          {syncing ? (
-            <Loader2 size={13} className="animate-spin" />
+          {mode === "dark" ? (
+            <Moon size={18} className="text-solar-600" />
           ) : (
-            <DownloadCloud size={13} />
+            <Sun size={18} className="text-solar-600" />
           )}
-          {syncing ? "Updating from POWERBI…" : "Update data now"}
-        </button>
+          <h2 className="text-sm font-bold text-daylight-700">Mode</h2>
+        </div>
+        <div className="flex gap-2">
+          {(["light", "dark"] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => pickMode(m)}
+              disabled={!ready}
+              className={`flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                mode === m
+                  ? "border-solar-400 bg-solar-500 text-white"
+                  : "border-solar-200 bg-white text-stone-600 hover:bg-solar-50"
+              }`}
+            >
+              {m === "light" ? <Sun size={13} /> : <Moon size={13} />}
+              {m === "light" ? "Light" : "Dark"}
+            </button>
+          ))}
+        </div>
       </section>
 
-      {/* Stored snapshots */}
+      {/* Theme */}
       <section className="dash-card card space-y-4 p-6">
         <div className="flex items-center gap-2">
-          <Database size={18} className="text-solar-600" />
-          <h2 className="text-sm font-bold text-daylight-700">
-            Stored snapshots
-          </h2>
+          <Palette size={18} className="text-solar-600" />
+          <h2 className="text-sm font-bold text-daylight-700">Theme</h2>
         </div>
-        {snapshots.length === 0 ? (
-          <p className="text-xs text-stone-400">
-            No snapshots stored yet — run an update.
-          </p>
-        ) : (
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-solar-100 text-[10px] uppercase tracking-wide text-stone-400">
-                <th className="py-2 pr-4">As of</th>
-                <th className="py-2 pr-4">Rows</th>
-                <th className="py-2 pr-4">Last updated</th>
-                <th className="py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {snapshots.map((s) => (
-                <tr key={s.asOf} className="border-b border-solar-50">
-                  <td className="py-2 pr-4 font-semibold text-daylight-700">
-                    {fmtDate(s.asOf)}
-                  </td>
-                  <td className="py-2 pr-4">{s.rowCount.toLocaleString("en-IN")}</td>
-                  <td className="py-2 pr-4 text-stone-500">
-                    {new Date(s.syncedAt).toLocaleString("en-IN", {
-                      day: "2-digit",
-                      month: "2-digit",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </td>
-                  <td className="py-2 text-right">
-                    <button
-                      onClick={() => saveParameter(s.asOf)}
-                      disabled={saving}
-                      className="rounded-md border border-solar-200 px-2 py-1 text-[11px] text-solar-800 hover:bg-solar-50 disabled:opacity-50"
-                    >
-                      View this date
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <p className="text-xs text-stone-500">
+          Pick a colour theme — the FPEL default or one for each of the 8
+          Big Bash League teams. Your choice is saved on this browser.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {Object.entries(THEMES).map(([name, def]) => {
+            const active = theme === name;
+            return (
+              <button
+                key={name}
+                onClick={() => pickTheme(name)}
+                disabled={!ready}
+                className={`rounded-xl border p-4 text-left transition disabled:opacity-50 ${
+                  active
+                    ? "border-solar-400 bg-solar-50 ring-2 ring-solar-400"
+                    : "border-solar-100 bg-white hover:border-solar-300"
+                }`}
+              >
+                <span className="flex items-center justify-between">
+                  <span className="flex gap-1.5">
+                    {[def.accent, def.secondary, def.tertiary].map((c) => (
+                      <span
+                        key={c}
+                        className="h-5 w-5 rounded-full border border-black/10"
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </span>
+                  {active && <Check size={15} className="text-solar-600" />}
+                </span>
+                <span className="mt-2 block text-xs font-bold text-ink">
+                  {name}
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-snug text-stone-500">
+                  {def.blurb}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
     </div>
   );

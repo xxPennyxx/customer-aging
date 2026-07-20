@@ -21,9 +21,15 @@ export interface AppUser {
   email: string;
   name: string;
   role: Role;
+  active: boolean;
   firstLogin: string;
   lastLogin: string;
   loginCount: number;
+}
+
+/** SQLite stores booleans as 0/1 — normalise the `active` flag. */
+function toAppUser(row: Omit<AppUser, "active"> & { active: number }): AppUser {
+  return { ...row, active: !!row.active };
 }
 
 export interface EmailTemplate {
@@ -31,6 +37,9 @@ export interface EmailTemplate {
   name: string;
   subject: string;
   body: string;
+  toAddr: string | null;
+  cc: string | null;
+  bcc: string | null;
   createdBy: string;
   createdAt: string;
 }
@@ -91,6 +100,52 @@ function getDb(): Database.Database {
       sent_at       TEXT NOT NULL
     );
   `);
+  // Migration: account activation flag (added later).
+  const userCols = (
+    db.prepare(`PRAGMA table_info(users)`).all() as { name: string }[]
+  ).map((c) => c.name);
+  if (!userCols.includes("active")) {
+    db.exec(`ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1`);
+  }
+  // Migration: default To/CC/BCC on email templates (added later).
+  const tplCols = (
+    db.prepare(`PRAGMA table_info(email_templates)`).all() as { name: string }[]
+  ).map((c) => c.name);
+  if (!tplCols.includes("to_addr")) {
+    db.exec(`ALTER TABLE email_templates ADD COLUMN to_addr TEXT`);
+  }
+  if (!tplCols.includes("cc")) {
+    db.exec(`ALTER TABLE email_templates ADD COLUMN cc TEXT`);
+  }
+  if (!tplCols.includes("bcc")) {
+    db.exec(`ALTER TABLE email_templates ADD COLUMN bcc TEXT`);
+  }
+  // One-time seed of the default aging-report template (a marker is kept
+  // so deleting the template doesn't bring it back on restart).
+  db.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`);
+  const seeded = db
+    .prepare(`SELECT value FROM meta WHERE key = 'default_template_seeded'`)
+    .get() as { value: string } | undefined;
+  if (!seeded) {
+    db.prepare(
+      `INSERT INTO email_templates
+         (name, subject, body, to_addr, cc, bcc, created_by, created_at)
+       VALUES (@name, @subject, @body, NULL, NULL, NULL, 'system', @now)
+       ON CONFLICT(name) DO NOTHING`
+    ).run({
+      name: "Default Aging Report",
+      subject: "Customer Aging Report as on {{asOf}}",
+      body:
+        "Dear Team,\n\nGreetings !\n\n" +
+        "Please find the aging report as on {{asOf}}\n" +
+        "You can email your suggestions to digitaltransformation@fourthpartner.co.\n\n" +
+        "Thanks,\nDigital Transformation",
+      now: new Date().toISOString(),
+    });
+    db.prepare(
+      `INSERT INTO meta (key, value) VALUES ('default_template_seeded', '1')`
+    ).run();
+  }
   return db;
 }
 
@@ -122,24 +177,27 @@ export function upsertUserLogin(email: string, name: string): AppUser {
 export function getUser(email: string): AppUser | null {
   const row = getDb()
     .prepare(
-      `SELECT email, name, role, first_login AS firstLogin,
+      `SELECT email, name, role, active, first_login AS firstLogin,
               last_login AS lastLogin, login_count AS loginCount
        FROM users WHERE email = ?`
     )
-    .get(email.toLowerCase()) as AppUser | undefined;
-  return row ?? null;
+    .get(email.toLowerCase()) as
+    | (Omit<AppUser, "active"> & { active: number })
+    | undefined;
+  return row ? toAppUser(row) : null;
 }
 
 export function listUsers(): AppUser[] {
-  return getDb()
+  const rows = getDb()
     .prepare(
-      `SELECT email, name, role, first_login AS firstLogin,
+      `SELECT email, name, role, active, first_login AS firstLogin,
               last_login AS lastLogin, login_count AS loginCount
        FROM users
        ORDER BY CASE role WHEN 'superadmin' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
                 last_login DESC`
     )
-    .all() as AppUser[];
+    .all() as (Omit<AppUser, "active"> & { active: number })[];
+  return rows.map(toAppUser);
 }
 
 export function isAdmin(email: string): boolean {
@@ -150,17 +208,76 @@ export function isAdmin(email: string): boolean {
 }
 
 /**
- * Change a user's role between "admin" and "user".
- * The super admin's role can never be changed.
+ * Change a user's role between "admin" and "user", enforced by role:
+ * - The super admin's role can never be changed.
+ * - Nobody can change their own role.
+ * - The super admin can move users admin ↔ user freely.
+ * - An admin can promote a user to admin, but cannot demote an admin.
  */
-export function setUserRole(email: string, role: "admin" | "user"): AppUser {
+export function setUserRole(
+  actorEmail: string,
+  email: string,
+  role: "admin" | "user"
+): AppUser {
+  const actor = actorEmail.toLowerCase();
   const e = email.toLowerCase();
   if (e === SUPER_ADMIN_EMAIL) {
-    throw new Error("The super admin's role cannot be changed");
+    throw new Error("The Super Admin's role cannot be changed");
+  }
+  if (actor === e) {
+    throw new Error("You cannot change your own role");
   }
   const existing = getUser(e);
   if (!existing) throw new Error(`User ${e} not found`);
+  const actorRole = getUser(actor)?.role;
+  if (actorRole !== "superadmin" && actorRole !== "admin") {
+    throw new Error("Admin access required");
+  }
+  if (
+    actorRole === "admin" &&
+    existing.role === "admin" &&
+    role === "user"
+  ) {
+    throw new Error("Only the Super Admin can demote an Admin to User");
+  }
   getDb().prepare(`UPDATE users SET role = ? WHERE email = ?`).run(role, e);
+  return getUser(e)!;
+}
+
+/**
+ * Activate or deactivate an account, enforced by role:
+ * - The super admin's account can never be deactivated.
+ * - Nobody can deactivate their own account.
+ * - The super admin can (de)activate anyone.
+ * - An admin can (de)activate users only — not other admins.
+ */
+export function setUserActive(
+  actorEmail: string,
+  email: string,
+  active: boolean
+): AppUser {
+  const actor = actorEmail.toLowerCase();
+  const e = email.toLowerCase();
+  if (e === SUPER_ADMIN_EMAIL) {
+    throw new Error("The Super Admin's account cannot be deactivated");
+  }
+  if (actor === e) {
+    throw new Error("You cannot deactivate your own account");
+  }
+  const existing = getUser(e);
+  if (!existing) throw new Error(`User ${e} not found`);
+  const actorRole = getUser(actor)?.role;
+  if (actorRole !== "superadmin" && actorRole !== "admin") {
+    throw new Error("Admin access required");
+  }
+  if (actorRole === "admin" && existing.role === "admin") {
+    throw new Error(
+      "Only the Super Admin can activate or deactivate an Admin's account"
+    );
+  }
+  getDb()
+    .prepare(`UPDATE users SET active = ? WHERE email = ?`)
+    .run(active ? 1 : 0, e);
   return getUser(e)!;
 }
 
@@ -169,32 +286,63 @@ export function setUserRole(email: string, role: "admin" | "user"): AppUser {
 export function listTemplates(): EmailTemplate[] {
   return getDb()
     .prepare(
-      `SELECT id, name, subject, body, created_by AS createdBy,
-              created_at AS createdAt
+      `SELECT id, name, subject, body, to_addr AS toAddr, cc, bcc,
+              created_by AS createdBy, created_at AS createdAt
        FROM email_templates ORDER BY name`
     )
     .all() as EmailTemplate[];
 }
 
+/**
+ * Create or update an email template. With an id, the template is
+ * updated in place (rename allowed); without one it upserts by name.
+ */
 export function saveTemplate(t: {
+  id?: number;
   name: string;
   subject: string;
   body: string;
+  toAddr?: string | null;
+  cc?: string | null;
+  bcc?: string | null;
   createdBy: string;
 }): EmailTemplate {
   const now = new Date().toISOString();
+  const params = {
+    name: t.name,
+    subject: t.subject,
+    body: t.body,
+    toAddr: t.toAddr?.trim() || null,
+    cc: t.cc?.trim() || null,
+    bcc: t.bcc?.trim() || null,
+  };
+  if (t.id) {
+    const existing = getTemplate(t.id);
+    if (!existing) throw new Error("Template not found");
+    getDb()
+      .prepare(
+        `UPDATE email_templates
+         SET name = @name, subject = @subject, body = @body,
+             to_addr = @toAddr, cc = @cc, bcc = @bcc
+         WHERE id = @id`
+      )
+      .run({ ...params, id: t.id });
+    return getTemplate(t.id)!;
+  }
   getDb()
     .prepare(
-      `INSERT INTO email_templates (name, subject, body, created_by, created_at)
-       VALUES (@name, @subject, @body, @createdBy, @now)
+      `INSERT INTO email_templates
+         (name, subject, body, to_addr, cc, bcc, created_by, created_at)
+       VALUES (@name, @subject, @body, @toAddr, @cc, @bcc, @createdBy, @now)
        ON CONFLICT(name) DO UPDATE SET
-         subject = @subject, body = @body`
+         subject = @subject, body = @body,
+         to_addr = @toAddr, cc = @cc, bcc = @bcc`
     )
-    .run({ ...t, now });
+    .run({ ...params, createdBy: t.createdBy, now });
   return getDb()
     .prepare(
-      `SELECT id, name, subject, body, created_by AS createdBy,
-              created_at AS createdAt
+      `SELECT id, name, subject, body, to_addr AS toAddr, cc, bcc,
+              created_by AS createdBy, created_at AS createdAt
        FROM email_templates WHERE name = ?`
     )
     .get(t.name) as EmailTemplate;
@@ -203,8 +351,8 @@ export function saveTemplate(t: {
 export function getTemplate(id: number): EmailTemplate | null {
   const row = getDb()
     .prepare(
-      `SELECT id, name, subject, body, created_by AS createdBy,
-              created_at AS createdAt
+      `SELECT id, name, subject, body, to_addr AS toAddr, cc, bcc,
+              created_by AS createdBy, created_at AS createdAt
        FROM email_templates WHERE id = ?`
     )
     .get(id) as EmailTemplate | undefined;

@@ -49,7 +49,7 @@ export async function fetchAging(): Promise<AgingRow[]> {
   const pool = await getPool();
   const cols = await getColumns(pool);
 
-  // Entity name / park name columns vary by environment — detect them.
+  // Entity name column varies by environment — detect it.
   const entityCol = pickColumn(cols, [
     "ENTITYNAME",
     "ENTITY_NAME",
@@ -58,29 +58,39 @@ export async function fetchAging(): Promise<AgingRow[]> {
     "COMPANYNAME",
     "ENTITY",
   ]);
-  const parkCol = pickColumn(cols, [
-    "PARKNAME",
-    "PARK_NAME",
-    "PARK",
-    "SITENAME",
-    "SITE_NAME",
-  ]);
 
+  // Park name = DESCRIPTION from FPELSPVParkRelationshipStaging, joined
+  // on the aging row's legal entity code (DATAAREAID = LEGALENTITYCODE).
+  // The staging table can hold multiple execution batches, so only the
+  // latest description per legal entity code is used.
   const query = `
     SELECT
-      DATAAREAID,
-      CUSTACCOUNT,
-      CustName,
-      ${entityCol ? `[${entityCol}] AS [EntityName],` : ""}
-      ${parkCol ? `[${parkCol}] AS [ParkName],` : ""}
-      sumofamountduemst AS [BalAsondate],
-      AGINGPERIOD1 AS [NotDue],
-      AGINGPERIOD2 AS [0-30],
-      AGINGPERIOD3 AS [31-60],
-      AGINGPERIOD4 AS [61-90],
-      AGINGPERIOD5 AS [91-180],
-      AGINGPERIOD6 AS [180+]
-    FROM CustAgingStaging
+      a.DATAAREAID,
+      a.CUSTACCOUNT,
+      a.CustName,
+      ${entityCol ? `a.[${entityCol}] AS [EntityName],` : ""}
+      p.DESCRIPTION AS [ParkName],
+      a.sumofamountduemst AS [BalAsondate],
+      a.AGINGPERIOD1 AS [NotDue],
+      a.AGINGPERIOD2 AS [0-30],
+      a.AGINGPERIOD3 AS [31-60],
+      a.AGINGPERIOD4 AS [61-90],
+      a.AGINGPERIOD5 AS [91-180],
+      a.AGINGPERIOD6 AS [180+]
+    FROM CustAgingStaging a
+    LEFT JOIN (
+      SELECT
+        LEGALENTITYCODE,
+        DESCRIPTION,
+        ROW_NUMBER() OVER (
+          PARTITION BY LEGALENTITYCODE
+          ORDER BY EXECUTIONID DESC
+        ) AS rn
+      FROM FPELSPVParkRelationshipStaging
+    ) p
+      ON p.rn = 1
+     AND UPPER(LTRIM(RTRIM(p.LEGALENTITYCODE))) =
+         UPPER(LTRIM(RTRIM(a.DATAAREAID)))
     ORDER BY 1, 2
   `;
 

@@ -2,7 +2,7 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import fs from "fs";
 import type { AgingRow } from "@/lib/types";
-import { rowTotal } from "@/lib/types";
+import { BUCKETS, rowTotal } from "@/lib/types";
 
 /**
  * Generates the "Customer Aging Report as of <date>" PDF (landscape A4)
@@ -31,6 +31,46 @@ const ROW_H = 14;
 
 function inr(n: number): string {
   return n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+}
+
+/** Value expressed in lakhs, Indian-grouped (matches the app UI). */
+function lakhs(n: number): string {
+  return inr(Math.round(n / 1_00_000));
+}
+
+/** Point on a circle; 0° is 12 o'clock, degrees run clockwise. */
+function polar(
+  cx: number,
+  cy: number,
+  radius: number,
+  deg: number
+): { x: number; y: number } {
+  const rad = ((deg - 90) * Math.PI) / 180;
+  return { x: cx + radius * Math.cos(rad), y: cy + radius * Math.sin(rad) };
+}
+
+/** SVG path for a donut segment from a0° to a1° (clockwise). */
+function donutSegmentPath(
+  cx: number,
+  cy: number,
+  R: number,
+  r: number,
+  a0: number,
+  a1: number
+): string {
+  const sweep = Math.min(a1 - a0, 359.99);
+  const end = a0 + sweep;
+  const large = sweep > 180 ? 1 : 0;
+  const o0 = polar(cx, cy, R, a0);
+  const o1 = polar(cx, cy, R, end);
+  const i0 = polar(cx, cy, r, a0);
+  const i1 = polar(cx, cy, r, end);
+  return (
+    `M ${o0.x} ${o0.y} ` +
+    `A ${R} ${R} 0 ${large} 1 ${o1.x} ${o1.y} ` +
+    `L ${i1.x} ${i1.y} ` +
+    `A ${r} ${r} 0 ${large} 0 ${i0.x} ${i0.y} Z`
+  );
 }
 
 function fmtDmy(ymd: string): string {
@@ -68,7 +108,7 @@ export function generateAgingReportPdf(opts: {
   const tableW = COLS.reduce((s, c) => s + c.width, 0);
   const tableX = (pageW - tableW) / 2;
 
-  const drawHeader = () => {
+  const drawHeader = (section?: string) => {
     doc
       .font("Helvetica-Bold")
       .fontSize(14)
@@ -78,7 +118,11 @@ export function generateAgingReportPdf(opts: {
       .font("Helvetica")
       .fontSize(10)
       .fillColor("#b45309")
-      .text(`as of ${fmtDmy(opts.asOf)}`, MARGIN, MARGIN + 18);
+      .text(
+        `${section ? `${section} — ` : ""}as of ${fmtDmy(opts.asOf)}`,
+        MARGIN,
+        MARGIN + 18
+      );
     doc
       .fontSize(7)
       .fillColor("#78716c")
@@ -88,6 +132,197 @@ export function generateAgingReportPdf(opts: {
         MARGIN + 32
       );
     doc.y = MARGIN + 48;
+  };
+
+  /**
+   * Page 1 — Aging Interval Summary, mirroring the app: KPI strip
+   * (bucket cards + total, values in lakhs), bar chart and donut.
+   */
+  const drawIntervalSummary = () => {
+    const data = BUCKETS.map((b) => ({
+      label: b.label,
+      color: b.color,
+      value: opts.rows.reduce((s, r) => s + r[b.key], 0),
+    }));
+    const total = data.reduce((s, d) => s + d.value, 0);
+    const contentW = pageW - MARGIN * 2;
+
+    /* ---- KPI strip: 6 bucket cards + Total ---- */
+    const cards = [...data, { label: "Total", color: "#44403c", value: total }];
+    const gap = 8;
+    const cardW = (contentW - gap * (cards.length - 1)) / cards.length;
+    const cardH = 46;
+    const stripY = MARGIN + 48;
+    cards.forEach((c, i) => {
+      const x = MARGIN + i * (cardW + gap);
+      doc
+        .roundedRect(x, stripY, cardW, cardH, 6)
+        .fillAndStroke("#ffffff", "#e7e5e4");
+      doc.rect(x, stripY + 6, 3, cardH - 12).fill(c.color);
+      doc
+        .font("Helvetica")
+        .fontSize(7)
+        .fillColor("#78716c")
+        .text(c.label, x + 4, stripY + 9, {
+          width: cardW - 8,
+          align: "center",
+          lineBreak: false,
+        });
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(12)
+        .fillColor("#1c1917")
+        .text(lakhs(c.value), x + 4, stripY + 22, {
+          width: cardW - 8,
+          align: "center",
+          lineBreak: false,
+        });
+    });
+    doc
+      .font("Helvetica")
+      .fontSize(6.5)
+      .fillColor("#a8a29e")
+      .text("All figures in INR Lakhs", MARGIN, stripY + cardH + 5, {
+        width: contentW,
+        align: "right",
+        lineBreak: false,
+      });
+
+    /* ---- Two chart panels ---- */
+    const panelY = stripY + cardH + 18;
+    const panelH = doc.page.height - MARGIN - panelY;
+    const panelW = (contentW - 16) / 2;
+    const drawPanel = (x: number, title: string) => {
+      doc
+        .roundedRect(x, panelY, panelW, panelH, 8)
+        .fillAndStroke("#ffffff", "#e7e5e4");
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(9)
+        .fillColor("#44403c")
+        .text(title, x + 14, panelY + 12, {
+          width: panelW - 28,
+          lineBreak: false,
+        });
+    };
+
+    /* Bar chart (left panel) */
+    const bx = MARGIN;
+    drawPanel(bx, "Aging Summary in Lakhs");
+    {
+      const left = bx + 20;
+      const right = bx + panelW - 20;
+      const top = panelY + 52;
+      const bottom = panelY + panelH - 34;
+      const plotW = right - left;
+      const slotW = plotW / data.length;
+      const barW = Math.min(slotW * 0.6, 40);
+      const maxV = Math.max(...data.map((d) => d.value), 1);
+      // baseline
+      doc
+        .moveTo(left, bottom)
+        .lineTo(right, bottom)
+        .lineWidth(0.75)
+        .strokeColor("#e7e5e4")
+        .stroke();
+      data.forEach((d, i) => {
+        const h = (d.value / maxV) * (bottom - top);
+        const x = left + i * slotW + (slotW - barW) / 2;
+        const y = bottom - h;
+        if (h > 0.5) doc.roundedRect(x, y, barW, h, 2).fill(d.color);
+        doc
+          .font("Helvetica")
+          .fontSize(7)
+          .fillColor("#44403c")
+          .text(lakhs(d.value), left + i * slotW, y - 11, {
+            width: slotW,
+            align: "center",
+            lineBreak: false,
+          });
+        doc
+          .fontSize(7)
+          .fillColor("#57534e")
+          .text(d.label, left + i * slotW, bottom + 6, {
+            width: slotW,
+            align: "center",
+            lineBreak: false,
+          });
+      });
+    }
+
+    /* Donut (right panel) */
+    const dx = MARGIN + panelW + 16;
+    drawPanel(dx, "Aging Summary in Lakhs");
+    {
+      const cx = dx + panelW / 2;
+      const legendY = panelY + panelH - 22;
+      const cy = panelY + 40 + (legendY - panelY - 52) / 2;
+      const R = Math.min(96, (legendY - panelY - 64) / 2);
+      const r = R * 0.66;
+      const slices = data.filter((d) => d.value > 0);
+      let a0 = 0;
+      for (const d of slices) {
+        const sweep = (d.value / (total || 1)) * 360;
+        const a1 = a0 + sweep;
+        doc
+          .path(donutSegmentPath(cx, cy, R, r, a0, a1))
+          .lineWidth(1.5)
+          .fillAndStroke(d.color, "#ffffff");
+        // Label line + "value (pct%)" at the slice's mid-angle
+        if (sweep > 4) {
+          const mid = (a0 + a1) / 2;
+          const p1 = polar(cx, cy, R + 2, mid);
+          const p2 = polar(cx, cy, R + 10, mid);
+          doc
+            .moveTo(p1.x, p1.y)
+            .lineTo(p2.x, p2.y)
+            .lineWidth(0.5)
+            .strokeColor("#a8a29e")
+            .stroke();
+          const isRight = mid % 360 < 180;
+          const pt = polar(cx, cy, R + 13, mid);
+          const label = `${lakhs(d.value)} (${(
+            (d.value / (total || 1)) *
+            100
+          ).toFixed(2)}%)`;
+          doc
+            .font("Helvetica")
+            .fontSize(6.5)
+            .fillColor("#44403c")
+            .text(label, isRight ? pt.x : pt.x - 74, pt.y - 3, {
+              width: 74,
+              align: isRight ? "left" : "right",
+              lineBreak: false,
+            });
+        }
+        a0 = a1;
+      }
+      // Centre total
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(15)
+        .fillColor("#1c1917")
+        .text(lakhs(total), cx - 60, cy - 7, {
+          width: 120,
+          align: "center",
+          lineBreak: false,
+        });
+      // Legend
+      doc.font("Helvetica").fontSize(7);
+      const items = slices.map((d) => ({
+        ...d,
+        w: 8 + doc.widthOfString(d.label) + 10,
+      }));
+      const legendW = items.reduce((s, i) => s + i.w, 0);
+      let lx = cx - legendW / 2;
+      for (const it of items) {
+        doc.circle(lx + 3, legendY + 3, 3).fill(it.color);
+        doc
+          .fillColor("#57534e")
+          .text(it.label, lx + 9, legendY, { lineBreak: false });
+        lx += it.w;
+      }
+    }
   };
 
   const drawTableHead = () => {
@@ -177,7 +412,14 @@ export function generateAgingReportPdf(opts: {
     doc.y = y + ROW_H + 2;
   };
 
-  drawHeader();
+  // Page 1 — Interval Summary (KPIs + charts, as in the app)
+  drawHeader("Aging Interval Summary");
+  drawIntervalSummary();
+
+  // Page 2+ — Customer-wise aging table
+  doc.addPage();
+  doc.y = MARGIN;
+  drawHeader("Customer Wise Aging");
   drawTableHead();
   const sorted = [...opts.rows].sort((a, b) => rowTotal(b) - rowTotal(a));
   sorted.forEach((r, i) => drawRow(r, i % 2 === 1));

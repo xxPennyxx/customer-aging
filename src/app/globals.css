@@ -2,8 +2,64 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Theme variables ("R G B" triplets) — defaults reproduce the original
+   "Solar Daylight" light look; src/lib/theme.ts overrides them for the
+   selected theme/mode (Light/Dark × 8 Big Bash team palettes). */
 :root {
   color-scheme: light;
+  --solar-50: 255 251 235;
+  --solar-100: 254 243 199;
+  --solar-200: 253 230 138;
+  --solar-300: 252 211 77;
+  --solar-400: 251 191 36;
+  --solar-500: 245 158 11;
+  --solar-600: 217 119 6;
+  --solar-700: 180 83 9;
+  --solar-800: 146 64 14;
+  --solar-900: 120 53 15;
+  --daylight-50: 240 249 255;
+  --daylight-100: 224 242 254;
+  --daylight-200: 186 230 253;
+  --daylight-300: 125 211 252;
+  --daylight-400: 56 189 248;
+  --daylight-500: 14 165 233;
+  --daylight-600: 2 132 199;
+  --daylight-700: 3 105 161;
+  --daylight-800: 7 89 133;
+  --daylight-900: 12 74 110;
+  --stone-50: 250 250 249;
+  --stone-100: 245 245 244;
+  --stone-200: 231 229 228;
+  --stone-300: 214 211 209;
+  --stone-400: 168 162 158;
+  --stone-500: 120 113 108;
+  --stone-600: 87 83 78;
+  --stone-700: 68 64 60;
+  --stone-800: 41 37 36;
+  --stone-900: 28 25 23;
+  --canvas: 250 250 247;
+  --ink: 28 25 23;
+  --surface: 255 255 255;
+  --grad-a: 255 251 235;
+  --grad-b: 254 243 199;
+  --grad-c: 224 242 254;
+}
+
+/* Slightly smaller type throughout — all rem-based (Tailwind) sizes
+   scale down from the browser default of 16px. */
+html {
+  font-size: 14.5px;
+}
+
+/* Chart text follows the theme (overrides recharts' inline fills so
+   axis labels stay readable in dark mode). */
+.recharts-text,
+.recharts-cartesian-axis-tick-value,
+.recharts-label-list text {
+  fill: rgb(var(--stone-600)) !important;
+}
+.recharts-legend-item-text {
+  color: rgb(var(--stone-600)) !important;
 }
 
 body {

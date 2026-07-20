@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import {
   listUsers,
+  setUserActive,
   setUserRole,
   SUPER_ADMIN_EMAIL,
 } from "@/lib/admin-store";
@@ -19,36 +20,41 @@ export async function GET(req: NextRequest) {
   });
 }
 
-/** Change a user's role between "admin" and "user". Admin only. */
+/**
+ * Change a user's role ({ email, role }) or activate/deactivate an
+ * account ({ email, active }). Permission rules are enforced in the
+ * store based on the caller's role. Admin only.
+ */
 export async function PATCH(req: NextRequest) {
   const ctx = requireAdmin(req);
   if (ctx instanceof NextResponse) return ctx;
 
-  let body: { email?: string; role?: string };
+  let body: { email?: string; role?: string; active?: boolean };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  if (!body.email || (body.role !== "admin" && body.role !== "user")) {
-    return NextResponse.json(
-      { error: "Provide email and role ('admin' | 'user')" },
-      { status: 400 }
-    );
-  }
-  if (body.email.toLowerCase() === ctx.session.email.toLowerCase()) {
-    return NextResponse.json(
-      { error: "You cannot change your own role" },
-      { status: 400 }
-    );
+  if (!body.email) {
+    return NextResponse.json({ error: "Provide email" }, { status: 400 });
   }
 
   try {
-    const user = setUserRole(body.email, body.role);
-    return NextResponse.json({ ok: true, user, users: listUsers() });
+    if (typeof body.active === "boolean") {
+      const user = setUserActive(ctx.session.email, body.email, body.active);
+      return NextResponse.json({ ok: true, user, users: listUsers() });
+    }
+    if (body.role === "admin" || body.role === "user") {
+      const user = setUserRole(ctx.session.email, body.email, body.role);
+      return NextResponse.json({ ok: true, user, users: listUsers() });
+    }
+    return NextResponse.json(
+      { error: "Provide role ('admin' | 'user') or active (boolean)" },
+      { status: 400 }
+    );
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Role change failed";
+    const message = err instanceof Error ? err.message : "Update failed";
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

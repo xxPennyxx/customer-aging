@@ -6,9 +6,8 @@ import gsap from "gsap";
 import {
   Sun,
   LogOut,
-  RefreshCw,
   AlertTriangle,
-  Clock,
+  ChevronDown,
   Loader2,
   LayoutGrid,
   Table2,
@@ -88,43 +87,90 @@ const PAGES: { id: PageId; label: string; title: string; icon: React.ReactNode }
   },
 ];
 
-/** Pages without the report header (as-of date, slicers, refresh). */
+/** Pages without the report header (as-of months, slicers). */
 const UTILITY_PAGES: PageId[] = ["profile", "admin"];
 
-const ALL = "all";
+/** "2026-04" → "April 2026" */
+function monthLabel(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-IN", {
+    month: "long",
+    year: "numeric",
+  });
+}
 
 export default function Dashboard({ userEmail, userName }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<AgingRow[] | null>(null);
-  const [asOf, setAsOf] = useState<string | null>(null);
-  const [syncedAt, setSyncedAt] = useState<string | null>(null);
+  const [asOfList, setAsOfList] = useState<string[]>([]);
+  const [monthsSel, setMonthsSel] = useState<string[]>([]);
+  const [monthOptions, setMonthOptions] = useState<string[]>([]);
+  const [asOfSaving, setAsOfSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState<PageId>("interval");
   const [navOpen, setNavOpen] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [myRole, setMyRole] = useState<"superadmin" | "admin" | "user">(
+    "user"
+  );
 
-  // Slicers (match the Power BI report)
-  const [entityCode, setEntityCode] = useState(ALL);
-  const [entityName, setEntityName] = useState(ALL);
-  const [custName, setCustName] = useState(ALL);
-  const [custCode, setCustCode] = useState(ALL);
-  const [parkName, setParkName] = useState(ALL);
+  // Slicers (multi-select; empty selection = All)
+  const [entityCodesSel, setEntityCodesSel] = useState<string[]>([]);
+  const [entityNamesSel, setEntityNamesSel] = useState<string[]>([]);
+  const [customersSel, setCustomersSel] = useState<string[]>([]);
+  const [parkNamesSel, setParkNamesSel] = useState<string[]>([]);
 
   async function load() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/aging", { cache: "no-store" });
+      const [res, profRes] = await Promise.all([
+        fetch("/api/aging", { cache: "no-store" }),
+        fetch("/api/aging/profile", { cache: "no-store" }),
+      ]);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed to load data");
       setRows(data.rows);
-      setAsOf(data.asOf);
-      setSyncedAt(data.syncedAt);
+      setAsOfList(data.asOfList ?? (data.asOf ? [data.asOf] : []));
+      if (profRes.ok) {
+        const prof = await profRes.json();
+        setMonthsSel(prof.months ?? []);
+        const months = [
+          ...new Set(
+            ((prof.snapshots ?? []) as { asOf: string }[]).map((s) =>
+              s.asOf.slice(0, 7)
+            )
+          ),
+        ].sort((a, b) => b.localeCompare(a));
+        setMonthOptions(months);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load data");
     } finally {
       setLoading(false);
+    }
+  }
+
+  /** Set (or clear with []) the selected months and reload the data. */
+  async function applyMonths(months: string[]) {
+    setMonthsSel(months); // instant UI feedback
+    setAsOfSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/aging/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ months: months.length > 0 ? months : null }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Failed to set months");
+      setMonthsSel(data.months ?? []);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to set months");
+    } finally {
+      setAsOfSaving(false);
     }
   }
 
@@ -133,7 +179,10 @@ export default function Dashboard({ userEmail, userName }: Props) {
     // Role check — the Administration menu is only shown to admins.
     fetch("/api/me", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => setIsAdmin(d.role === "admin" || d.role === "superadmin"))
+      .then((d) => {
+        setIsAdmin(d.role === "admin" || d.role === "superadmin");
+        setMyRole(d.role ?? "user");
+      })
       .catch(() => setIsAdmin(false));
   }, []);
 
@@ -154,11 +203,22 @@ export default function Dashboard({ userEmail, userName }: Props) {
   const distinct = useMemo(() => {
     const uniq = (vals: string[]) =>
       [...new Set(vals.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    // Combined customer filter — one entry per customer code, searchable
+    // by name or code.
+    const custMap = new Map<string, string>();
+    for (const r of rows ?? []) {
+      if (r.account && !custMap.has(r.account)) custMap.set(r.account, r.name);
+    }
+    const customers = [...custMap.entries()]
+      .map(([account, name]) => ({
+        value: account,
+        label: name ? `${name} (${account})` : account,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
     return {
       entityCodes: uniq(rows?.map((r) => r.company.toUpperCase()) ?? []),
       entityNames: uniq(rows?.map((r) => r.entityName) ?? []),
-      custNames: uniq(rows?.map((r) => r.name) ?? []),
-      custCodes: uniq(rows?.map((r) => r.account) ?? []),
+      customers,
       parkNames: uniq(rows?.map((r) => r.parkName) ?? []),
     };
   }, [rows]);
@@ -167,27 +227,28 @@ export default function Dashboard({ userEmail, userName }: Props) {
     if (!rows) return [];
     return rows.filter(
       (r) =>
-        (entityCode === ALL || r.company.toUpperCase() === entityCode) &&
-        (entityName === ALL || r.entityName === entityName) &&
-        (custName === ALL || r.name === custName) &&
-        (custCode === ALL || r.account === custCode) &&
-        (parkName === ALL || r.parkName === parkName)
+        (entityCodesSel.length === 0 ||
+          entityCodesSel.includes(r.company.toUpperCase())) &&
+        (entityNamesSel.length === 0 ||
+          entityNamesSel.includes(r.entityName)) &&
+        (customersSel.length === 0 || customersSel.includes(r.account)) &&
+        (parkNamesSel.length === 0 || parkNamesSel.includes(r.parkName))
     );
-  }, [rows, entityCode, entityName, custName, custCode, parkName]);
+  }, [rows, entityCodesSel, entityNamesSel, customersSel, parkNamesSel]);
 
   const activePage = PAGES.find((p) => p.id === page)!;
 
-  // Snapshot as-of date (YYYY-MM-DD from agingappDB) → DD/MM/YY
-  const asOnDate = asOf
-    ? (() => {
-        const [y, m, d] = asOf.split("-").map(Number);
-        return new Date(y, m - 1, d).toLocaleDateString("en-IN", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "2-digit",
-        });
-      })()
-    : "";
+  // Snapshot as-of date(s) (YYYY-MM-DD from agingappDB) → DD/MM/YY list
+  const asOnLabel = asOfList
+    .map((d) => {
+      const [y, m, day] = d.split("-").map(Number);
+      return new Date(y, m - 1, day).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "2-digit",
+      });
+    })
+    .join(", ");
 
   function logout() {
     // Full navigation (not fetch): the route clears the app cookie and
@@ -281,80 +342,84 @@ export default function Dashboard({ userEmail, userName }: Props) {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
             <h1 className="mr-auto text-base font-bold text-daylight-700 md:text-lg">
               {activePage.title}
-              {!UTILITY_PAGES.includes(page) && asOnDate && (
+              {!UTILITY_PAGES.includes(page) && asOnLabel && (
                 <span className="ml-2 font-semibold text-solar-600">
-                  as of {asOnDate}
+                  as of {asOnLabel}
                 </span>
               )}
             </h1>
-            {!UTILITY_PAGES.includes(page) && syncedAt && (
-              <span
-                className="hidden items-center gap-1 text-[11px] text-stone-400 lg:flex"
-                title="When this snapshot was last updated from POWERBI"
-              >
-                <Clock size={12} />
-                Updated{" "}
-                {new Date(syncedAt).toLocaleString("en-IN", {
-                  day: "2-digit",
-                  month: "2-digit",
-                  year: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </span>
-            )}
             {!UTILITY_PAGES.includes(page) && (
-              <button
-                onClick={load}
-                disabled={loading}
-                className="flex items-center gap-1.5 rounded-lg border border-solar-200 px-3 py-1.5 text-xs font-medium text-solar-800 hover:bg-solar-50 disabled:opacity-50"
-              >
-                <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-                Refresh
-              </button>
+              <span className="flex items-center gap-1.5">
+                <MultiSelect
+                  label="Aging as of (Month)"
+                  allLabel="Latest"
+                  options={monthOptions.map((m) => ({
+                    value: m,
+                    label: monthLabel(m),
+                  }))}
+                  selected={monthsSel}
+                  onChange={applyMonths}
+                  disabled={asOfSaving || loading}
+                  className="w-56"
+                />
+                {asOfSaving && (
+                  <Loader2 size={13} className="animate-spin text-solar-500" />
+                )}
+              </span>
             )}
           </div>
 
           {rows && !UTILITY_PAGES.includes(page) && (
             <div className="flex flex-wrap gap-2 px-5 pb-3">
-              <Slicer
+              <MultiSelect
                 label="Entity Code"
-                value={entityCode}
-                onChange={setEntityCode}
-                options={distinct.entityCodes}
+                options={distinct.entityCodes.map((v) => ({
+                  value: v,
+                  label: v,
+                }))}
+                selected={entityCodesSel}
+                onChange={setEntityCodesSel}
+                className="min-w-[150px] flex-1 sm:max-w-[220px]"
               />
-              <Slicer
+              <MultiSelect
                 label="Entity Name"
-                value={entityName}
-                onChange={setEntityName}
-                options={distinct.entityNames}
+                options={distinct.entityNames.map((v) => ({
+                  value: v,
+                  label: v,
+                }))}
+                selected={entityNamesSel}
+                onChange={setEntityNamesSel}
+                className="min-w-[150px] flex-1 sm:max-w-[220px]"
               />
-              <Slicer
-                label="Cust Name"
-                value={custName}
-                onChange={setCustName}
-                options={distinct.custNames}
+              <MultiSelect
+                label="Customer (Name / Code)"
+                options={distinct.customers}
+                selected={customersSel}
+                onChange={setCustomersSel}
+                className="min-w-[190px] flex-1 sm:max-w-[280px]"
               />
-              <Slicer
-                label="Cust Code"
-                value={custCode}
-                onChange={setCustCode}
-                options={distinct.custCodes}
-              />
-              <Slicer
+              <MultiSelect
                 label="Park Name"
-                value={parkName}
-                onChange={setParkName}
-                options={distinct.parkNames}
+                options={distinct.parkNames.map((v) => ({
+                  value: v,
+                  label: v,
+                }))}
+                selected={parkNamesSel}
+                onChange={setParkNamesSel}
+                className="min-w-[150px] flex-1 sm:max-w-[220px]"
               />
             </div>
           )}
         </header>
 
         <main className="space-y-6 px-5 py-5">
-          {page === "profile" && <ProfilePage onDataChanged={load} />}
+          {page === "profile" && <ProfilePage />}
           {page === "admin" && isAdmin && (
-            <AdminPage currentEmail={userEmail} />
+            <AdminPage
+              currentEmail={userEmail}
+              currentRole={myRole}
+              onDataChanged={load}
+            />
           )}
           {!UTILITY_PAGES.includes(page) && loading && !rows && (
             <div className="card flex items-center justify-center gap-3 p-16 text-stone-500">
@@ -387,34 +452,126 @@ export default function Dashboard({ userEmail, userName }: Props) {
   );
 }
 
-function Slicer({
+/**
+ * Searchable multi-select dropdown slicer. An empty selection means
+ * "All". Options are filtered as you type (name or code).
+ */
+function MultiSelect({
   label,
-  value,
-  onChange,
   options,
+  selected,
+  onChange,
+  allLabel = "All",
+  disabled = false,
+  className = "",
 }: {
   label: string;
-  value: string;
-  onChange: (v: string) => void;
-  options: string[];
+  options: { value: string; label: string }[];
+  selected: string[];
+  onChange: (v: string[]) => void;
+  allLabel?: string;
+  disabled?: boolean;
+  className?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function onDocMouseDown(e: MouseEvent) {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery("");
+      }
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    return () => document.removeEventListener("mousedown", onDocMouseDown);
+  }, []);
+
+  const visible = query
+    ? options.filter((o) =>
+        o.label.toLowerCase().includes(query.toLowerCase())
+      )
+    : options;
+
+  const summary =
+    selected.length === 0
+      ? allLabel
+      : selected.length === 1
+        ? (options.find((o) => o.value === selected[0])?.label ?? "1 selected")
+        : `${selected.length} selected`;
+
+  function toggle(value: string) {
+    onChange(
+      selected.includes(value)
+        ? selected.filter((v) => v !== value)
+        : [...selected, value]
+    );
+  }
+
   return (
-    <label className="flex min-w-[150px] flex-1 flex-col gap-0.5 rounded-lg border border-solar-200 bg-white px-2.5 py-1.5 shadow-sm sm:max-w-[220px]">
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
-        {label}
-      </span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full truncate bg-transparent text-xs outline-none"
+    <div ref={boxRef} className={`relative ${className}`}>
+      <button
+        onClick={() => !disabled && setOpen(!open)}
+        disabled={disabled}
+        className="flex w-full flex-col gap-0.5 rounded-lg border border-solar-200 bg-white px-2.5 py-1.5 text-left shadow-sm disabled:opacity-50"
       >
-        <option value="all">All</option>
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {o}
-          </option>
-        ))}
-      </select>
-    </label>
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
+          {label}
+        </span>
+        <span className="flex w-full items-center justify-between gap-1 text-xs">
+          <span className={`truncate ${selected.length > 0 ? "font-semibold text-solar-800" : ""}`}>
+            {summary}
+          </span>
+          <ChevronDown
+            size={12}
+            className={`shrink-0 text-stone-400 transition-transform ${
+              open ? "rotate-180" : ""
+            }`}
+          />
+        </span>
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-full z-40 mt-1 w-full min-w-[230px] rounded-lg border border-solar-200 bg-white p-2 shadow-lg">
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search…"
+            className="mb-1 w-full rounded-md border border-solar-200 px-2 py-1 text-xs outline-none focus:border-solar-400"
+          />
+          <div className="flex items-center justify-between px-1 pb-1 text-[10px]">
+            <button
+              onClick={() => onChange([])}
+              className="font-semibold text-solar-700 hover:underline"
+            >
+              Clear ({allLabel})
+            </button>
+            <span className="text-stone-400">{selected.length} selected</span>
+          </div>
+          <ul className="scrollbar-thin max-h-56 overflow-auto">
+            {visible.map((o) => (
+              <li key={o.value}>
+                <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-solar-50">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(o.value)}
+                    onChange={() => toggle(o.value)}
+                    className="accent-solar-500"
+                  />
+                  <span className="truncate">{o.label}</span>
+                </label>
+              </li>
+            ))}
+            {visible.length === 0 && (
+              <li className="px-1.5 py-3 text-center text-[11px] text-stone-400">
+                No matches
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

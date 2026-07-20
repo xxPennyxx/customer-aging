@@ -47,7 +47,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const to = splitAddresses(body.to);
+  // Template (if chosen) provides subject/body and default recipients;
+  // explicit values override.
+  const template = body.templateId ? getTemplate(body.templateId) : null;
+  if (body.templateId && !template) {
+    return NextResponse.json({ error: "Template not found" }, { status: 404 });
+  }
+
+  let to = splitAddresses(body.to);
+  if (to.length === 0) to = splitAddresses(template?.toAddr ?? undefined);
   if (to.length === 0) {
     return NextResponse.json(
       { error: "At least one valid 'To' address is required" },
@@ -59,12 +67,6 @@ export async function POST(req: NextRequest) {
       { error: "A valid as-of date (YYYY-MM-DD) is required" },
       { status: 400 }
     );
-  }
-
-  // Template (if chosen) provides subject/body; explicit values override.
-  const template = body.templateId ? getTemplate(body.templateId) : null;
-  if (body.templateId && !template) {
-    return NextResponse.json({ error: "Template not found" }, { status: 404 });
   }
   const rawSubject = body.subject?.trim() || template?.subject;
   const rawBody = body.body?.trim() || template?.body;
@@ -91,15 +93,30 @@ export async function POST(req: NextRequest) {
   const asOfLabel = fmtDmy(snapshot.asOf);
   const subject = rawSubject.replaceAll("{{asOf}}", asOfLabel);
   const bodyText = rawBody.replaceAll("{{asOf}}", asOfLabel);
-  const bodyHtml = escapeHtml(bodyText).replace(/\n/g, "<br/>");
+
+  // Every email carries a link to open the report in the application,
+  // regardless of how the template is structured.
+  const appUrl =
+    process.env.APP_URL?.replace(/\/+$/, "") || req.nextUrl.origin;
+  const bodyHtml =
+    escapeHtml(bodyText).replace(/\n/g, "<br/>") +
+    `<br/><br/>` +
+    `<a href="${appUrl}" ` +
+    `style="display:inline-block;padding:8px 16px;background:#f59e0b;` +
+    `color:#ffffff;text-decoration:none;border-radius:8px;` +
+    `font-family:Helvetica,Arial,sans-serif;font-size:13px;font-weight:bold;">` +
+    `Open the Aging Report in the application</a>` +
+    `<br/><span style="font-size:11px;color:#78716c;">` +
+    `Or copy this link: <a href="${appUrl}">${appUrl}</a></span>`;
 
   // Generate the report PDF and keep it for the history table.
   const rows = getRows(snapshot.asOf);
   const pdf = generateAgingReportPdf({ rows, asOf: snapshot.asOf });
   const pdfBuffer = await pdf.buffer;
 
-  const cc = splitAddresses(body.cc);
-  const bcc = splitAddresses(body.bcc);
+  // Template CC/BCC are defaults; values in the request (even "") win.
+  const cc = splitAddresses(body.cc !== undefined ? body.cc : template?.cc ?? undefined);
+  const bcc = splitAddresses(body.bcc !== undefined ? body.bcc : template?.bcc ?? undefined);
 
   let status: "sent" | "failed" = "sent";
   let error: string | null = null;

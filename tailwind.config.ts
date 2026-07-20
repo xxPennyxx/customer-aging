@@ -1,40 +1,29 @@
 import type { Config } from "tailwindcss";
 
+/** Build a 50–900 scale where each step reads an "R G B" CSS variable. */
+function varScale(prefix: string): Record<number, string> {
+  const steps = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900];
+  return Object.fromEntries(
+    steps.map((s) => [s, `rgb(var(--${prefix}-${s}) / <alpha-value>)`])
+  );
+}
+
 /**
- * "Solar Daylight" — FPEL light theme.
- * Warm sunlight ambers on a bright sky-white canvas.
+ * Themeable palette — every token points at a CSS variable set by
+ * src/lib/theme.ts (Light/Dark × Solar Daylight + 8 BBL team themes).
+ * Defaults in globals.css reproduce the original "Solar Daylight" look.
  */
 const config: Config = {
   content: ["./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        solar: {
-          50: "#fffbeb",
-          100: "#fef3c7",
-          200: "#fde68a",
-          300: "#fcd34d",
-          400: "#fbbf24",
-          500: "#f59e0b",
-          600: "#d97706",
-          700: "#b45309",
-          800: "#92400e",
-          900: "#78350f",
-        },
-        daylight: {
-          50: "#f0f9ff",
-          100: "#e0f2fe",
-          200: "#bae6fd",
-          300: "#7dd3fc",
-          400: "#38bdf8",
-          500: "#0ea5e9",
-          600: "#0284c7",
-          700: "#0369a1",
-          800: "#075985",
-          900: "#0c4a6e",
-        },
-        canvas: "#fafaf7",
-        ink: "#1c1917",
+        solar: varScale("solar"),
+        daylight: varScale("daylight"),
+        stone: varScale("stone"),
+        white: "rgb(var(--surface) / <alpha-value>)",
+        canvas: "rgb(var(--canvas) / <alpha-value>)",
+        ink: "rgb(var(--ink) / <alpha-value>)",
       },
       fontFamily: {
         sans: ["Inter", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
@@ -45,9 +34,9 @@ const config: Config = {
       },
       backgroundImage: {
         "solar-gradient":
-          "linear-gradient(135deg, #fffbeb 0%, #fef3c7 35%, #e0f2fe 100%)",
+          "linear-gradient(135deg, rgb(var(--grad-a)) 0%, rgb(var(--grad-b)) 35%, rgb(var(--grad-c)) 100%)",
         "sun-radial":
-          "radial-gradient(ellipse at top right, rgba(251,191,36,0.35), transparent 60%)",
+          "radial-gradient(ellipse at top right, rgb(var(--solar-400) / 0.35), transparent 60%)",
       },
     },
   },
