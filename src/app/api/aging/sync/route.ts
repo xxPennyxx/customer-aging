@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchAging } from "@/lib/db";
 import { requireAdmin } from "@/lib/admin-auth";
-import { saveSnapshot, toYmd } from "@/lib/aging-store";
+import { deleteSnapshot, listSnapshots, saveSnapshot, toYmd } from "@/lib/aging-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,4 +39,40 @@ export async function POST(req: NextRequest) {
       { status: 502 }
     );
   }
+}
+
+/**
+ * Delete a stored snapshot by its as-of date (YYYY-MM-DD). Admin only.
+ * The date is taken from the ?asOf= query param or the JSON body.
+ */
+export async function DELETE(req: NextRequest) {
+  const ctx = requireAdmin(req);
+  if (ctx instanceof NextResponse) return ctx;
+
+  let asOf = req.nextUrl.searchParams.get("asOf") ?? "";
+  if (!asOf) {
+    try {
+      const body = await req.json();
+      if (typeof body?.asOf === "string") asOf = body.asOf;
+    } catch {
+      // no body
+    }
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+    return NextResponse.json(
+      { error: "A valid as-of date (YYYY-MM-DD) is required" },
+      { status: 400 }
+    );
+  }
+
+  const deleted = deleteSnapshot(asOf);
+  if (!deleted) {
+    return NextResponse.json(
+      { error: `No snapshot found for ${asOf}` },
+      { status: 404 }
+    );
+  }
+
+  return NextResponse.json({ ok: true, asOf, snapshots: listSnapshots() });
 }

@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Moon, Palette, Sun } from "lucide-react";
+import { Check, Moon, Palette, Pipette, RotateCcw, Sun } from "lucide-react";
 import {
+  applyCustomTheme,
   applyTheme,
+  DEFAULT_THEME,
   getStoredTheme,
   THEMES,
   type ThemeMode,
@@ -14,27 +16,66 @@ import {
  * (FPEL default + one for each of the 8 Big Bash League teams).
  * The selection is personal to this browser (saved in localStorage).
  */
+const DEFAULT_CUSTOM = {
+  primary: THEMES[DEFAULT_THEME].accent,
+  secondary: THEMES[DEFAULT_THEME].secondary,
+  accent: THEMES[DEFAULT_THEME].tertiary,
+};
+
 export default function ProfilePage() {
   const [theme, setTheme] = useState("Solar Daylight");
   const [mode, setMode] = useState<ThemeMode>("light");
   const [ready, setReady] = useState(false);
+
+  // Custom (session-only) palette state.
+  const [custom, setCustom] = useState(DEFAULT_CUSTOM);
+  const [customActive, setCustomActive] = useState(false);
 
   // Read the stored selection after mount (avoids SSR mismatch).
   useEffect(() => {
     const sel = getStoredTheme();
     setTheme(sel.theme);
     setMode(sel.mode);
+    // Seed the custom pickers from the current theme's palette.
+    const def = THEMES[sel.theme] ?? THEMES[DEFAULT_THEME];
+    setCustom({
+      primary: def.accent,
+      secondary: def.secondary,
+      accent: def.tertiary,
+    });
     setReady(true);
   }, []);
 
+  function customDef() {
+    return {
+      accent: custom.primary,
+      secondary: custom.secondary,
+      tertiary: custom.accent,
+      blurb: "Custom",
+    };
+  }
+
   function pickMode(m: ThemeMode) {
     setMode(m);
-    applyTheme(theme, m);
+    // Keep whichever palette is active — the custom one takes precedence.
+    if (customActive) applyCustomTheme(customDef(), m);
+    else applyTheme(theme, m);
   }
 
   function pickTheme(t: string) {
     setTheme(t);
+    setCustomActive(false);
     applyTheme(t, mode);
+  }
+
+  function applyCustom() {
+    setCustomActive(true);
+    applyCustomTheme(customDef(), mode);
+  }
+
+  function resetToSaved() {
+    setCustomActive(false);
+    applyTheme(theme, mode);
   }
 
   return (
@@ -80,7 +121,7 @@ export default function ProfilePage() {
         </p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {Object.entries(THEMES).map(([name, def]) => {
-            const active = theme === name;
+            const active = !customActive && theme === name;
             return (
               <button
                 key={name}
@@ -113,6 +154,97 @@ export default function ProfilePage() {
               </button>
             );
           })}
+        </div>
+      </section>
+
+      {/* Custom theme (session only) */}
+      <section className="dash-card card space-y-4 p-6">
+        <div className="flex items-center gap-2">
+          <Pipette size={18} className="text-solar-600" />
+          <h2 className="text-sm font-bold text-daylight-700">Custom theme</h2>
+          {customActive && (
+            <span className="rounded-full bg-solar-50 px-2 py-0.5 text-[10px] font-bold text-solar-700">
+              Active
+            </span>
+          )}
+        </div>
+        <p className="text-xs text-stone-500">
+          Pick your own Primary, Secondary and Accent colours. Applied to
+          this session only — it is <span className="font-semibold">not
+          saved</span>, so reloading restores your selected theme above.
+        </p>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          {(
+            [
+              ["primary", "Primary", "Drives the main brand colour"],
+              ["secondary", "Secondary", "Charts & secondary accents"],
+              ["accent", "Accent", "Gradient highlight"],
+            ] as const
+          ).map(([key, label, hint]) => (
+            <label
+              key={key}
+              className="flex items-center gap-3 rounded-xl border border-solar-100 bg-white p-3"
+            >
+              <input
+                type="color"
+                value={custom[key]}
+                disabled={!ready}
+                onChange={(e) =>
+                  setCustom((c) => ({ ...c, [key]: e.target.value }))
+                }
+                className="h-10 w-10 shrink-0 cursor-pointer rounded-md border border-solar-200 bg-white disabled:opacity-50"
+                aria-label={`${label} colour`}
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-bold text-ink">
+                  {label}
+                </span>
+                <span className="block text-[10px] leading-snug text-stone-400">
+                  {hint}
+                </span>
+                <span className="block text-[10px] font-mono uppercase text-stone-500">
+                  {custom[key]}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+
+        {/* Live preview */}
+        <div
+          className="flex items-center gap-2 rounded-xl border border-solar-100 p-3"
+          style={{
+            backgroundImage: `linear-gradient(135deg, ${custom.primary}22 0%, ${custom.secondary}22 50%, ${custom.accent}33 100%)`,
+          }}
+        >
+          {[custom.primary, custom.secondary, custom.accent].map((c) => (
+            <span
+              key={c}
+              className="h-6 w-6 rounded-full border border-black/10"
+              style={{ backgroundColor: c }}
+            />
+          ))}
+          <span className="ml-auto text-[11px] text-stone-500">Preview</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={applyCustom}
+            disabled={!ready}
+            className="flex items-center gap-1.5 rounded-lg bg-solar-500 px-4 py-2 text-xs font-semibold text-white hover:bg-solar-600 disabled:opacity-50"
+          >
+            <Pipette size={13} />
+            Apply for this session
+          </button>
+          <button
+            onClick={resetToSaved}
+            disabled={!ready || !customActive}
+            className="flex items-center gap-1.5 rounded-lg border border-solar-200 px-3 py-2 text-xs text-stone-600 hover:bg-solar-50 disabled:opacity-50"
+          >
+            <RotateCcw size={13} />
+            Reset to saved theme
+          </button>
         </div>
       </section>
     </div>

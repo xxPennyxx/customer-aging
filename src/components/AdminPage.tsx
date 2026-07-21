@@ -222,10 +222,19 @@ function fmtDate(ymd: string): string {
 }
 
 /** Monthly POWERBI update + stored snapshots (moved from Profile). */
+function todayYmd(): string {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
 function DataTab({ onDataChanged }: { onDataChanged?: () => void }) {
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [asOf, setAsOf] = useState<string>(todayYmd());
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -270,13 +279,17 @@ function DataTab({ onDataChanged }: { onDataChanged?: () => void }) {
   }
 
   async function syncNow() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+      setError("Please choose a valid as-of date.");
+      return;
+    }
     setSyncing(true);
     setError(null);
     setMessage(null);
     try {
       const d = await api<{ snapshot: SnapshotInfo }>("/api/aging/sync", {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({ asOf }),
       });
       setMessage(
         `Updated from POWERBI — ${d.snapshot.rowCount} rows stored as of ${fmtDate(
@@ -289,6 +302,33 @@ function DataTab({ onDataChanged }: { onDataChanged?: () => void }) {
       setError(e instanceof Error ? e.message : "Sync failed");
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function removeSnapshot(date: string) {
+    if (
+      !window.confirm(
+        `Delete the snapshot as of ${fmtDate(
+          date
+        )}? This permanently removes that stored aging data and cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setDeleting(date);
+    setError(null);
+    setMessage(null);
+    try {
+      await api(`/api/aging/sync?asOf=${encodeURIComponent(date)}`, {
+        method: "DELETE",
+      });
+      setMessage(`Snapshot as of ${fmtDate(date)} deleted.`);
+      await loadSnapshots();
+      onDataChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to delete snapshot");
+    } finally {
+      setDeleting(null);
     }
   }
 
@@ -317,21 +357,40 @@ function DataTab({ onDataChanged }: { onDataChanged?: () => void }) {
         <p className="text-xs text-stone-500">
           Trigger this on the last date of every month. It pulls the full
           aging dataset from the POWERBI server (BYOD) and stores it in the
-          app database under today&apos;s date, replacing any existing data
-          for that date.
+          app database under the chosen as-of date, replacing any existing
+          data for that date.
         </p>
-        <button
-          onClick={syncNow}
-          disabled={syncing}
-          className="flex items-center gap-1.5 rounded-lg bg-solar-500 px-4 py-2 text-xs font-semibold text-white hover:bg-solar-600 disabled:opacity-50"
-        >
-          {syncing ? (
-            <Loader2 size={13} className="animate-spin" />
-          ) : (
-            <DownloadCloud size={13} />
-          )}
-          {syncing ? "Updating from POWERBI…" : "Update data now"}
-        </button>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block text-[11px] font-semibold text-stone-500">
+            Fetch aging data as of
+            <input
+              type="date"
+              value={asOf}
+              max={todayYmd()}
+              onChange={(e) => setAsOf(e.target.value)}
+              disabled={syncing}
+              className="mt-1 block rounded-lg border border-solar-200 px-3 py-2 text-xs font-normal outline-none focus:border-solar-400 disabled:opacity-50"
+            />
+          </label>
+          <button
+            onClick={syncNow}
+            disabled={syncing}
+            className="flex items-center gap-1.5 rounded-lg bg-solar-500 px-4 py-2 text-xs font-semibold text-white hover:bg-solar-600 disabled:opacity-50"
+          >
+            {syncing ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : (
+              <DownloadCloud size={13} />
+            )}
+            {syncing ? "Updating from POWERBI…" : "Update data now"}
+          </button>
+        </div>
+        <p className="text-[11px] text-stone-400">
+          Note: POWERBI holds only the current aging position, so the pulled
+          figures reflect today&apos;s balances. Choosing a past date stores
+          those figures under that date&apos;s label — useful for
+          back-dating a month-end snapshot you forgot to run.
+        </p>
       </section>
 
       {/* Stored snapshots */}
@@ -369,13 +428,28 @@ function DataTab({ onDataChanged }: { onDataChanged?: () => void }) {
                     {fmtDateTime(s.syncedAt)}
                   </td>
                   <td className="py-2 text-right">
-                    <button
-                      onClick={() => viewMonth(s.asOf)}
-                      disabled={saving}
-                      className="rounded-md border border-solar-200 px-2 py-1 text-[11px] text-solar-800 hover:bg-solar-50 disabled:opacity-50"
-                    >
-                      View this date
-                    </button>
+                    <span className="inline-flex items-center justify-end gap-2">
+                      <button
+                        onClick={() => viewMonth(s.asOf)}
+                        disabled={saving || deleting === s.asOf}
+                        className="rounded-md border border-solar-200 px-2 py-1 text-[11px] text-solar-800 hover:bg-solar-50 disabled:opacity-50"
+                      >
+                        View this date
+                      </button>
+                      <button
+                        onClick={() => removeSnapshot(s.asOf)}
+                        disabled={deleting === s.asOf}
+                        title={`Delete the snapshot as of ${fmtDate(s.asOf)}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2 py-1 text-[11px] text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        {deleting === s.asOf ? (
+                          <Loader2 size={11} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={11} />
+                        )}
+                        Delete
+                      </button>
+                    </span>
                   </td>
                 </tr>
               ))}

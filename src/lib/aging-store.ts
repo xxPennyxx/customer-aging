@@ -82,6 +82,18 @@ export function saveSnapshot(asOf: string, rows: AgingRow[]): SnapshotInfo {
   return { asOf, syncedAt, rowCount: rows.length };
 }
 
+/** Delete a snapshot (and its rows) for the given as-of date. Returns true if a snapshot existed. */
+export function deleteSnapshot(asOf: string): boolean {
+  const d = getDb();
+  let existed = false;
+  d.transaction(() => {
+    const info = d.prepare(`DELETE FROM snapshots WHERE as_of = ?`).run(asOf);
+    d.prepare(`DELETE FROM aging_rows WHERE as_of = ?`).run(asOf);
+    existed = info.changes > 0;
+  })();
+  return existed;
+}
+
 export function listSnapshots(): SnapshotInfo[] {
   return getDb()
     .prepare(

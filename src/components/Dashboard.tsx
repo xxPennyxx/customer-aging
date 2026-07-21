@@ -18,6 +18,7 @@ import {
   ChevronsRight,
   UserCircle2,
   ShieldCheck,
+  Network,
 } from "lucide-react";
 import type { AgingRow } from "@/lib/types";
 import IntervalSummary from "@/components/reports/IntervalSummary";
@@ -26,6 +27,7 @@ import Top10Customers from "@/components/reports/Top10Customers";
 import ParkWiseSummary from "@/components/reports/ParkWiseSummary";
 import CustomerEntityTable from "@/components/reports/CustomerEntityTable";
 import ProfilePage from "@/components/ProfilePage";
+import SpvParkRelationship from "@/components/SpvParkRelationship";
 import AdminPage from "@/components/AdminPage";
 
 interface Props {
@@ -39,6 +41,7 @@ type PageId =
   | "top10"
   | "park"
   | "entity"
+  | "spvpark"
   | "profile"
   | "admin";
 
@@ -74,6 +77,12 @@ const PAGES: { id: PageId; label: string; title: string; icon: React.ReactNode }
     icon: <Building2 size={15} />,
   },
   {
+    id: "spvpark",
+    label: "SPV Park Relationship",
+    title: "SPV Park Relationship",
+    icon: <Network size={15} />,
+  },
+  {
     id: "profile",
     label: "Profile",
     title: "Profile",
@@ -88,7 +97,7 @@ const PAGES: { id: PageId; label: string; title: string; icon: React.ReactNode }
 ];
 
 /** Pages without the report header (as-of months, slicers). */
-const UTILITY_PAGES: PageId[] = ["profile", "admin"];
+const UTILITY_PAGES: PageId[] = ["spvpark", "profile", "admin"];
 
 /** "2026-04" → "April 2026" */
 function monthLabel(ym: string): string {
@@ -413,6 +422,7 @@ export default function Dashboard({ userEmail, userName }: Props) {
         </header>
 
         <main className="space-y-6 px-5 py-5">
+          {page === "spvpark" && <SpvParkRelationship />}
           {page === "profile" && <ProfilePage />}
           {page === "admin" && isAdmin && (
             <AdminPage

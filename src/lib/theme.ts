@@ -178,11 +178,18 @@ export function buildCssVars(
   name: string,
   mode: ThemeMode
 ): Record<string, string> {
-  const def = THEMES[name] ?? THEMES[DEFAULT_THEME];
   if (name === DEFAULT_THEME && mode === "light") return { ...SOLAR_LIGHT };
+  return buildCssVarsFromDef(THEMES[name] ?? THEMES[DEFAULT_THEME], mode);
+}
 
+/** Derive the full CSS-variable set from an explicit palette definition. */
+export function buildCssVarsFromDef(
+  def: ThemeDef,
+  mode: ThemeMode
+): Record<string, string> {
   const A = def.accent;
   const S = def.secondary;
+  const T = def.tertiary;
   const vars: Record<string, string> = {};
   const scale = (prefix: string, values: Record<number, string>) => {
     for (const [k, v] of Object.entries(values)) {
@@ -221,7 +228,7 @@ export function buildCssVars(
     vars["--surface"] = "255 255 255";
     vars["--grad-a"] = triplet(tint(A, 0.94));
     vars["--grad-b"] = triplet(tint(A, 0.87));
-    vars["--grad-c"] = triplet(tint(S, 0.88));
+    vars["--grad-c"] = triplet(tint(T, 0.88));
   } else {
     // Dark — deep shades of the accent for surfaces, tints for text.
     const G = mix(A, "#808080", 0.75); // near-neutral gray tinted by accent
@@ -266,7 +273,7 @@ export function buildCssVars(
     vars["--surface"] = triplet(shade(A, 0.8));
     vars["--grad-a"] = triplet(shade(A, 0.9));
     vars["--grad-b"] = triplet(shade(A, 0.84));
-    vars["--grad-c"] = triplet(shade(S, 0.88));
+    vars["--grad-c"] = triplet(shade(T, 0.88));
   }
   return vars;
 }
@@ -296,13 +303,22 @@ export function getStoredTheme(): ThemeSelection {
   return { theme: DEFAULT_THEME, mode: "light" };
 }
 
+/** Write a computed variable set to <html> (no persistence). */
+export function applyThemeVars(
+  vars: Record<string, string>,
+  mode: ThemeMode
+): void {
+  if (typeof window === "undefined") return;
+  const root = document.documentElement;
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
+  root.style.colorScheme = mode;
+}
+
 /** Apply a theme + mode to the document and persist the selection. */
 export function applyTheme(theme: string, mode: ThemeMode): void {
   if (typeof window === "undefined") return;
   const vars = buildCssVars(theme, mode);
-  const root = document.documentElement;
-  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
-  root.style.colorScheme = mode;
+  applyThemeVars(vars, mode);
   localStorage.setItem(SELECTION_KEY, JSON.stringify({ theme, mode }));
   // The raw variable map is stored too, so the inline <script> in the
   // root layout can restore it before first paint (no flash).
@@ -310,6 +326,14 @@ export function applyTheme(theme: string, mode: ThemeMode): void {
     VARS_KEY,
     JSON.stringify({ ...vars, "--color-scheme": mode })
   );
+}
+
+/**
+ * Apply a custom palette (primary/accent, secondary, tertiary seeds) for
+ * this session only — NOT persisted. Reloading restores the saved theme.
+ */
+export function applyCustomTheme(def: ThemeDef, mode: ThemeMode): void {
+  applyThemeVars(buildCssVarsFromDef(def, mode), mode);
 }
 
 /** Re-apply whatever is stored (call once on app start). */

@@ -115,3 +115,47 @@ function num(v: unknown): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 }
+
+/** One SPV ↔ park mapping row. */
+export interface ParkRelation {
+  legalEntityCode: string; // LEGALENTITYCODE
+  legalEntityName: string; // LEGALENTITYName
+  parkName: string; // DESCRIPTION
+}
+
+/**
+ * SPV → park relationships from FPELSPVParkRelationshipStaging.
+ *
+ * Logical query:
+ *   SELECT LEGALENTITYCODE, LEGALENTITYName, DESCRIPTION [Parkname]
+ *   FROM FPELSPVParkRelationshipStaging ORDER BY LEGALENTITYCODE
+ *
+ * The staging table can hold several execution batches, so only the
+ * latest row per legal entity code (highest EXECUTIONID) is returned —
+ * matching how the aging query resolves park names.
+ */
+export async function fetchParks(): Promise<ParkRelation[]> {
+  const pool = await getPool();
+  const query = `
+    SELECT LEGALENTITYCODE, LEGALENTITYName, [Parkname]
+    FROM (
+      SELECT
+        LEGALENTITYCODE,
+        LEGALENTITYName,
+        DESCRIPTION AS [Parkname],
+        ROW_NUMBER() OVER (
+          PARTITION BY LEGALENTITYCODE
+          ORDER BY EXECUTIONID DESC
+        ) AS rn
+      FROM FPELSPVParkRelationshipStaging
+    ) t
+    WHERE t.rn = 1
+    ORDER BY LEGALENTITYCODE
+  `;
+  const result = await pool.request().query(query);
+  return result.recordset.map((r: Record<string, unknown>) => ({
+    legalEntityCode: String(r.LEGALENTITYCODE ?? "").trim(),
+    legalEntityName: String(r.LEGALENTITYName ?? "").trim(),
+    parkName: String(r.Parkname ?? "").trim(),
+  }));
+}
