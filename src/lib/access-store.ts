@@ -1,6 +1,5 @@
 import Database from "better-sqlite3";
-import path from "path";
-import fs from "fs";
+import { openDatabase } from "@/lib/sqlite";
 
 /**
  * better-sqlite3 access store — records every granted sign-in so
@@ -10,10 +9,7 @@ let db: Database.Database | null = null;
 
 function getDb(): Database.Database {
   if (db) return db;
-  const dir = path.join(process.cwd(), "data");
-  fs.mkdirSync(dir, { recursive: true });
-  db = new Database(path.join(dir, "access.db"));
-  db.pragma("journal_mode = WAL");
+  db = openDatabase("access.db");
   db.exec(`
     CREATE TABLE IF NOT EXISTS access_log (
       email       TEXT PRIMARY KEY,

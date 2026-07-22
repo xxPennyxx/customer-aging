@@ -12,11 +12,19 @@ import {
 } from "recharts";
 import { rowTotal, type AgingRow } from "@/lib/types";
 import { formatLakhs, formatINR } from "@/lib/format";
+import ExportExcelButton from "@/components/ExportExcelButton";
+import { fileTag, type CellValue } from "@/lib/excel";
 
 const BAR_COLOR = "#4e79a7";
 
 /** Page 3 — Top 10 Aging Customers: horizontal bars + ranking table (lakhs). */
-export default function Top10Customers({ rows }: { rows: AgingRow[] }) {
+export default function Top10Customers({
+  rows,
+  asOf,
+}: {
+  rows: AgingRow[];
+  asOf?: string;
+}) {
   const top = useMemo(() => {
     const map = new Map<string, number>();
     for (const r of rows) {
@@ -35,8 +43,25 @@ export default function Top10Customers({ rows }: { rows: AgingRow[] }) {
 
   const grandTotal = top.reduce((s, t) => s + t.total, 0);
 
+  // Excel export — the right-hand ranking table only (values in lakhs).
+  const exportHeaders = ["Customer Name", "Total (In Lakhs)"];
+  const exportRows: CellValue[][] = [
+    ...top.map((t) => [t.name, Math.round(t.total / 1_00_000)] as CellValue[]),
+    ["Total", Math.round(grandTotal / 1_00_000)],
+  ];
+
   return (
-    <div className="grid gap-6 lg:grid-cols-5">
+    <div className="space-y-3">
+      <div className="flex justify-end">
+        <ExportExcelButton
+          fileName={`Top10_Aging_Customers_${fileTag(asOf)}.xlsx`}
+          sheetName="Top 10"
+          headers={exportHeaders}
+          rows={exportRows}
+          disabled={top.length === 0}
+        />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-5">
       {/* Chart */}
       <section className="dash-card card p-5 lg:col-span-3">
         <h2 className="mb-2 text-sm font-semibold text-stone-700">
@@ -126,6 +151,7 @@ export default function Top10Customers({ rows }: { rows: AgingRow[] }) {
           </tfoot>
         </table>
       </section>
+      </div>
     </div>
   );
 }

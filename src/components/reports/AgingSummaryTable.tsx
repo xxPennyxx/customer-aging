@@ -4,12 +4,20 @@ import { useMemo, useState } from "react";
 import { ArrowUpDown } from "lucide-react";
 import { BUCKETS, type AgingRow, type BucketKey } from "@/lib/types";
 import { formatNum } from "@/lib/format";
+import ExportExcelButton from "@/components/ExportExcelButton";
+import { fileTag, type CellValue } from "@/lib/excel";
 
 type Agg = { name: string; total: number } & Record<BucketKey, number>;
 type SortKey = keyof Agg;
 
 /** Page 2 — Aging Summary: customer × bucket matrix with a grand-total row. */
-export default function AgingSummaryTable({ rows }: { rows: AgingRow[] }) {
+export default function AgingSummaryTable({
+  rows,
+  asOf,
+}: {
+  rows: AgingRow[];
+  asOf?: string;
+}) {
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortAsc, setSortAsc] = useState(true);
 
@@ -75,8 +83,33 @@ export default function AgingSummaryTable({ rows }: { rows: AgingRow[] }) {
     { key: "total", label: "Total", numeric: true },
   ];
 
+  // Excel export — customer × bucket matrix with a grand-total row (INR).
+  const exportHeaders = headers.map((h) => h.label);
+  const exportRows: CellValue[][] = [
+    ...aggregated.map((a) => [
+      a.name,
+      ...BUCKETS.map((b) => Math.round(a[b.key])),
+      Math.round(a.total),
+    ]),
+    [
+      "Total",
+      ...BUCKETS.map((b) => Math.round(totals[b.key])),
+      Math.round(totals.total),
+    ],
+  ];
+
   return (
-    <section className="dash-card card p-0">
+    <div className="space-y-3">
+      <div className="flex justify-end">
+        <ExportExcelButton
+          fileName={`Aging_Summary_${fileTag(asOf)}.xlsx`}
+          sheetName="Aging Summary"
+          headers={exportHeaders}
+          rows={exportRows}
+          disabled={aggregated.length === 0}
+        />
+      </div>
+      <section className="dash-card card p-0">
       <div className="scrollbar-thin max-h-[calc(100vh-11rem)] overflow-auto">
         <table className="w-full min-w-[980px] text-sm">
           <thead className="sticky top-0 z-10">
@@ -154,6 +187,7 @@ export default function AgingSummaryTable({ rows }: { rows: AgingRow[] }) {
           </tfoot>
         </table>
       </div>
-    </section>
+      </section>
+    </div>
   );
 }

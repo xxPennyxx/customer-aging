@@ -66,6 +66,7 @@ export async function GET(req: NextRequest) {
       asOf: snapshots[snapshots.length - 1].asOf,
       asOfList: snapshots.map((s) => s.asOf),
       syncedAt: snapshots[snapshots.length - 1].syncedAt,
+      syncedAtList: snapshots.map((s) => s.syncedAt),
       months,
     });
   } catch (err) {

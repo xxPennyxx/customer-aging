@@ -386,10 +386,10 @@ function DataTab({ onDataChanged }: { onDataChanged?: () => void }) {
           </button>
         </div>
         <p className="text-[11px] text-stone-400">
-          Note: POWERBI holds only the current aging position, so the pulled
-          figures reflect today&apos;s balances. Choosing a past date stores
-          those figures under that date&apos;s label — useful for
-          back-dating a month-end snapshot you forgot to run.
+          Note: the update pulls only the rows POWERBI holds for the chosen
+          as-of date (AGINGDATE). Pick a date the source actually has —
+          normally a month-end. If no data exists for that date, nothing is
+          saved and an error is shown.
         </p>
       </section>
 

@@ -99,6 +99,21 @@ const PAGES: { id: PageId; label: string; title: string; icon: React.ReactNode }
 /** Pages without the report header (as-of months, slicers). */
 const UTILITY_PAGES: PageId[] = ["spvpark", "profile", "admin"];
 
+/** ISO timestamp → "22-07-2026 10:47 IST" (Indian Standard Time). */
+function fmtIstDateTime(iso: string): string {
+  const s = new Date(iso).toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Kolkata",
+  });
+  // en-GB gives "22/07/2026, 10:47" — normalise to "22-07-2026 10:47".
+  return `${s.replace(",", "").replace(/\//g, "-")} IST`;
+}
+
 /** "2026-04" → "April 2026" */
 function monthLabel(ym: string): string {
   const [y, m] = ym.split("-").map(Number);
@@ -112,6 +127,7 @@ export default function Dashboard({ userEmail, userName }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<AgingRow[] | null>(null);
   const [asOfList, setAsOfList] = useState<string[]>([]);
+  const [syncedAtList, setSyncedAtList] = useState<string[]>([]);
   const [monthsSel, setMonthsSel] = useState<string[]>([]);
   const [monthOptions, setMonthOptions] = useState<string[]>([]);
   const [asOfSaving, setAsOfSaving] = useState(false);
@@ -142,6 +158,9 @@ export default function Dashboard({ userEmail, userName }: Props) {
       if (!res.ok) throw new Error(data.error ?? "Failed to load data");
       setRows(data.rows);
       setAsOfList(data.asOfList ?? (data.asOf ? [data.asOf] : []));
+      setSyncedAtList(
+        data.syncedAtList ?? (data.syncedAt ? [data.syncedAt] : [])
+      );
       if (profRes.ok) {
         const prof = await profRes.json();
         setMonthsSel(prof.months ?? []);
@@ -212,11 +231,38 @@ export default function Dashboard({ userEmail, userName }: Props) {
   const distinct = useMemo(() => {
     const uniq = (vals: string[]) =>
       [...new Set(vals.filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    // Combined customer filter — one entry per customer code, searchable
-    // by name or code.
+
+    // Cascading slicers: each slicer's available options are derived from
+    // the rows that satisfy the OTHER slicers' selections (its own
+    // selection is ignored). So picking an entity code narrows the
+    // customer / park / entity-name options to that entity — and vice
+    // versa. An empty selection means "All".
+    const matches = (
+      r: AgingRow,
+      opts: {
+        code?: boolean;
+        name?: boolean;
+        cust?: boolean;
+        park?: boolean;
+      }
+    ) =>
+      (opts.code || entityCodesSel.length === 0 ||
+        entityCodesSel.includes(r.company.toUpperCase())) &&
+      (opts.name || entityNamesSel.length === 0 ||
+        entityNamesSel.includes(r.entityName)) &&
+      (opts.cust || customersSel.length === 0 ||
+        customersSel.includes(r.account)) &&
+      (opts.park || parkNamesSel.length === 0 ||
+        parkNamesSel.includes(r.parkName));
+
+    const all = rows ?? [];
+    // Customers list (one entry per code, searchable by name or code),
+    // built from rows filtered by every slicer except the customer one.
     const custMap = new Map<string, string>();
-    for (const r of rows ?? []) {
-      if (r.account && !custMap.has(r.account)) custMap.set(r.account, r.name);
+    for (const r of all) {
+      if (r.account && matches(r, { cust: true }) && !custMap.has(r.account)) {
+        custMap.set(r.account, r.name);
+      }
     }
     const customers = [...custMap.entries()]
       .map(([account, name]) => ({
@@ -224,13 +270,22 @@ export default function Dashboard({ userEmail, userName }: Props) {
         label: name ? `${name} (${account})` : account,
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
+
     return {
-      entityCodes: uniq(rows?.map((r) => r.company.toUpperCase()) ?? []),
-      entityNames: uniq(rows?.map((r) => r.entityName) ?? []),
+      entityCodes: uniq(
+        all.filter((r) => matches(r, { code: true })).map((r) =>
+          r.company.toUpperCase()
+        )
+      ),
+      entityNames: uniq(
+        all.filter((r) => matches(r, { name: true })).map((r) => r.entityName)
+      ),
       customers,
-      parkNames: uniq(rows?.map((r) => r.parkName) ?? []),
+      parkNames: uniq(
+        all.filter((r) => matches(r, { park: true })).map((r) => r.parkName)
+      ),
     };
-  }, [rows]);
+  }, [rows, entityCodesSel, entityNamesSel, customersSel, parkNamesSel]);
 
   const filtered = useMemo(() => {
     if (!rows) return [];
@@ -258,6 +313,14 @@ export default function Dashboard({ userEmail, userName }: Props) {
       });
     })
     .join(", ");
+
+  // Sync date(s) of the displayed snapshot(s), in IST.
+  const syncLabel = [...new Set(syncedAtList)]
+    .map(fmtIstDateTime)
+    .join(", ");
+
+  // As-of date used for export filenames (the latest displayed snapshot).
+  const reportAsOf = asOfList[asOfList.length - 1] ?? "";
 
   function logout() {
     // Full navigation (not fetch): the route clears the app cookie and
@@ -378,6 +441,12 @@ export default function Dashboard({ userEmail, userName }: Props) {
             )}
           </div>
 
+          {!UTILITY_PAGES.includes(page) && syncLabel && (
+            <p className="-mt-1 px-5 pb-1 text-[11px] text-stone-400">
+              Sync date: <span className="font-medium text-stone-500">{syncLabel}</span>
+            </p>
+          )}
+
           {rows && !UTILITY_PAGES.includes(page) && (
             <div className="flex flex-wrap gap-2 px-5 pb-3">
               <MultiSelect
@@ -450,10 +519,18 @@ export default function Dashboard({ userEmail, userName }: Props) {
           {rows && !UTILITY_PAGES.includes(page) && (
             <>
               {page === "interval" && <IntervalSummary rows={filtered} />}
-              {page === "aging" && <AgingSummaryTable rows={filtered} />}
-              {page === "top10" && <Top10Customers rows={filtered} />}
-              {page === "park" && <ParkWiseSummary rows={filtered} />}
-              {page === "entity" && <CustomerEntityTable rows={filtered} />}
+              {page === "aging" && (
+                <AgingSummaryTable rows={filtered} asOf={reportAsOf} />
+              )}
+              {page === "top10" && (
+                <Top10Customers rows={filtered} asOf={reportAsOf} />
+              )}
+              {page === "park" && (
+                <ParkWiseSummary rows={filtered} asOf={reportAsOf} />
+              )}
+              {page === "entity" && (
+                <CustomerEntityTable rows={filtered} asOf={reportAsOf} />
+              )}
             </>
           )}
         </main>

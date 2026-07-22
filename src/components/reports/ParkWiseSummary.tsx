@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { Plus, Minus } from "lucide-react";
 import { BUCKETS, type AgingRow, type BucketKey } from "@/lib/types";
 import { formatNum } from "@/lib/format";
+import ExportExcelButton from "@/components/ExportExcelButton";
+import { fileTag, type CellValue } from "@/lib/excel";
 
 type CustomerAgg = { name: string; total: number } & Record<BucketKey, number>;
 type ParkGroup = {
@@ -17,7 +19,13 @@ function emptyBuckets(): Record<BucketKey, number> {
 }
 
 /** Page 4 — Park Wise Summary: collapsible park groups with customer rows. */
-export default function ParkWiseSummary({ rows }: { rows: AgingRow[] }) {
+export default function ParkWiseSummary({
+  rows,
+  asOf,
+}: {
+  rows: AgingRow[];
+  asOf?: string;
+}) {
   const [open, setOpen] = useState<Set<string>>(new Set());
 
   const groups = useMemo(() => {
@@ -78,8 +86,50 @@ export default function ParkWiseSummary({ rows }: { rows: AgingRow[] }) {
 
   const hasParkData = groups.some((g) => g.park !== "Unassigned");
 
+  // Excel export — each park's subtotal followed by its customer rows,
+  // then a grand-total row (INR).
+  const exportHeaders = [
+    "Parkname",
+    "Customer Name",
+    ...BUCKETS.map((b) => b.label),
+    "Total",
+  ];
+  const exportRows: CellValue[][] = [];
+  for (const g of groups) {
+    exportRows.push([
+      g.park,
+      "(Park total)",
+      ...BUCKETS.map((b) => Math.round(g[b.key])),
+      Math.round(g.total),
+    ]);
+    for (const c of g.customers) {
+      exportRows.push([
+        g.park,
+        c.name,
+        ...BUCKETS.map((b) => Math.round(c[b.key])),
+        Math.round(c.total),
+      ]);
+    }
+  }
+  exportRows.push([
+    "Total",
+    "",
+    ...BUCKETS.map((b) => Math.round(totals[b.key])),
+    Math.round(totals.total),
+  ]);
+
   return (
-    <section className="dash-card card p-0">
+    <div className="space-y-3">
+      <div className="flex justify-end">
+        <ExportExcelButton
+          fileName={`Park_Wise_Summary_${fileTag(asOf)}.xlsx`}
+          sheetName="Park Wise Summary"
+          headers={exportHeaders}
+          rows={exportRows}
+          disabled={groups.length === 0}
+        />
+      </div>
+      <section className="dash-card card p-0">
       {!hasParkData && (
         <p className="border-b border-solar-100 bg-solar-50 px-4 py-2.5 text-xs text-solar-800">
           Park names are not present in the aging data — grouping everything
@@ -145,7 +195,8 @@ export default function ParkWiseSummary({ rows }: { rows: AgingRow[] }) {
           </tfoot>
         </table>
       </div>
-    </section>
+      </section>
+    </div>
   );
 }
 

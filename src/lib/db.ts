@@ -45,11 +45,23 @@ function pickColumn(cols: Set<string>, candidates: string[]): string | null {
   return candidates.find((c) => cols.has(c.toUpperCase())) ?? null;
 }
 
-export async function fetchAging(): Promise<AgingRow[]> {
+/**
+ * Fetch the aging dataset from POWERBI.
+ *
+ * When `asOf` (YYYY-MM-DD) is given, only rows whose AGINGDATE matches
+ * that date are returned; a date the source holds no data for yields an
+ * empty result (the caller then refuses to save a snapshot). Without a
+ * date, the full dataset is returned.
+ */
+export async function fetchAging(asOf?: string): Promise<AgingRow[]> {
   const pool = await getPool();
   const cols = await getColumns(pool);
 
-  // Entity name column varies by environment — detect it.
+  // Entity name column varies by environment — detect it if present on
+  // CustAgingStaging. When it is absent (common in some environments),
+  // the entity name is resolved from FPELSPVParkRelationshipStaging
+  // (LEGALENTITYNAME) via the same legal-entity-code join used for the
+  // park name, so the field is never left blank.
   const entityCol = pickColumn(cols, [
     "ENTITYNAME",
     "ENTITY_NAME",
@@ -59,16 +71,23 @@ export async function fetchAging(): Promise<AgingRow[]> {
     "ENTITY",
   ]);
 
-  // Park name = DESCRIPTION from FPELSPVParkRelationshipStaging, joined
-  // on the aging row's legal entity code (DATAAREAID = LEGALENTITYCODE).
-  // The staging table can hold multiple execution batches, so only the
-  // latest description per legal entity code is used.
+  // Prefer the aging table's own entity-name column when it exists and is
+  // non-empty; otherwise fall back to the joined LEGALENTITYNAME.
+  const entityExpr = entityCol
+    ? `COALESCE(NULLIF(LTRIM(RTRIM(a.[${entityCol}])), ''), p.LEGALENTITYName)`
+    : `p.LEGALENTITYName`;
+
+  // Park name = DESCRIPTION and entity name = LEGALENTITYNAME from
+  // FPELSPVParkRelationshipStaging, joined on the aging row's legal
+  // entity code (DATAAREAID = LEGALENTITYCODE). The staging table can
+  // hold multiple execution batches, so only the latest row per legal
+  // entity code is used.
   const query = `
     SELECT
       a.DATAAREAID,
       a.CUSTACCOUNT,
       a.CustName,
-      ${entityCol ? `a.[${entityCol}] AS [EntityName],` : ""}
+      ${entityExpr} AS [EntityName],
       p.DESCRIPTION AS [ParkName],
       a.sumofamountduemst AS [BalAsondate],
       a.AGINGPERIOD1 AS [NotDue],
@@ -81,6 +100,7 @@ export async function fetchAging(): Promise<AgingRow[]> {
     LEFT JOIN (
       SELECT
         LEGALENTITYCODE,
+        LEGALENTITYName,
         DESCRIPTION,
         ROW_NUMBER() OVER (
           PARTITION BY LEGALENTITYCODE
@@ -91,10 +111,13 @@ export async function fetchAging(): Promise<AgingRow[]> {
       ON p.rn = 1
      AND UPPER(LTRIM(RTRIM(p.LEGALENTITYCODE))) =
          UPPER(LTRIM(RTRIM(a.DATAAREAID)))
+    ${asOf ? "WHERE CONVERT(date, a.AGINGDATE) = @asOf" : ""}
     ORDER BY 1, 2
   `;
 
-  const result = await pool.request().query(query);
+  const request = pool.request();
+  if (asOf) request.input("asOf", sql.Date, asOf);
+  const result = await request.query(query);
   return result.recordset.map((r: Record<string, unknown>) => ({
     company: String(r.DATAAREAID ?? "").trim(),
     entityName: String(r.EntityName ?? "").trim(),

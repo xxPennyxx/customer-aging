@@ -28,7 +28,17 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const rows = await fetchAging();
+    const rows = await fetchAging(asOf);
+    if (rows.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            `No aging data found in POWERBI for ${asOf}. ` +
+            `The snapshot was not saved — pick a date the source actually holds (normally a month-end).`,
+        },
+        { status: 422 }
+      );
+    }
     const snapshot = saveSnapshot(asOf, rows);
     return NextResponse.json({ ok: true, snapshot });
   } catch (err) {
@@ -66,13 +76,21 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  const deleted = deleteSnapshot(asOf);
-  if (!deleted) {
+  try {
+    const deleted = deleteSnapshot(asOf);
+    if (!deleted) {
+      return NextResponse.json(
+        { error: `No snapshot found for ${asOf}` },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json({ ok: true, asOf, snapshots: listSnapshots() });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Delete failed";
+    console.error("[api/aging/sync DELETE]", message);
     return NextResponse.json(
-      { error: `No snapshot found for ${asOf}` },
-      { status: 404 }
+      { error: `Could not delete snapshot ${asOf}: ${message}` },
+      { status: 500 }
     );
   }
-
-  return NextResponse.json({ ok: true, asOf, snapshots: listSnapshots() });
 }

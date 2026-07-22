@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Moon, Palette, Pipette, RotateCcw, Sun } from "lucide-react";
+import { Check, Moon, Palette, Pipette, RotateCcw, Save, Sun } from "lucide-react";
 import {
   applyCustomTheme,
   applyTheme,
+  CUSTOM_THEME,
   DEFAULT_THEME,
   getStoredTheme,
   THEMES,
@@ -27,22 +28,35 @@ export default function ProfilePage() {
   const [mode, setMode] = useState<ThemeMode>("light");
   const [ready, setReady] = useState(false);
 
-  // Custom (session-only) palette state.
+  // Custom palette state. `customActive` = applied now; `customSaved` =
+  // persisted across sessions.
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
   const [customActive, setCustomActive] = useState(false);
+  const [customSaved, setCustomSaved] = useState(false);
 
   // Read the stored selection after mount (avoids SSR mismatch).
   useEffect(() => {
     const sel = getStoredTheme();
-    setTheme(sel.theme);
     setMode(sel.mode);
-    // Seed the custom pickers from the current theme's palette.
-    const def = THEMES[sel.theme] ?? THEMES[DEFAULT_THEME];
-    setCustom({
-      primary: def.accent,
-      secondary: def.secondary,
-      accent: def.tertiary,
-    });
+    if (sel.theme === CUSTOM_THEME && sel.customDef) {
+      // A saved custom palette is the active theme.
+      setCustomActive(true);
+      setCustomSaved(true);
+      setTheme(DEFAULT_THEME);
+      setCustom({
+        primary: sel.customDef.accent,
+        secondary: sel.customDef.secondary,
+        accent: sel.customDef.tertiary,
+      });
+    } else {
+      setTheme(sel.theme);
+      const def = THEMES[sel.theme] ?? THEMES[DEFAULT_THEME];
+      setCustom({
+        primary: def.accent,
+        secondary: def.secondary,
+        accent: def.tertiary,
+      });
+    }
     setReady(true);
   }, []);
 
@@ -58,24 +72,51 @@ export default function ProfilePage() {
   function pickMode(m: ThemeMode) {
     setMode(m);
     // Keep whichever palette is active — the custom one takes precedence.
-    if (customActive) applyCustomTheme(customDef(), m);
+    // If the custom palette is saved, persist the mode change too.
+    if (customActive) applyCustomTheme(customDef(), m, customSaved);
     else applyTheme(theme, m);
   }
 
   function pickTheme(t: string) {
     setTheme(t);
     setCustomActive(false);
+    setCustomSaved(false);
     applyTheme(t, mode);
   }
 
+  /** Apply the custom palette for this session only (not persisted). */
   function applyCustom() {
     setCustomActive(true);
-    applyCustomTheme(customDef(), mode);
+    setCustomSaved(false);
+    applyCustomTheme(customDef(), mode, false);
   }
 
+  /** Save the custom palette so it persists across reloads and sessions. */
+  function saveCustom() {
+    setCustomActive(true);
+    setCustomSaved(true);
+    applyCustomTheme(customDef(), mode, true);
+  }
+
+  /** Revert to whatever theme is currently stored. */
   function resetToSaved() {
-    setCustomActive(false);
-    applyTheme(theme, mode);
+    const sel = getStoredTheme();
+    setMode(sel.mode);
+    if (sel.theme === CUSTOM_THEME && sel.customDef) {
+      setCustomActive(true);
+      setCustomSaved(true);
+      setCustom({
+        primary: sel.customDef.accent,
+        secondary: sel.customDef.secondary,
+        accent: sel.customDef.tertiary,
+      });
+      applyCustomTheme(sel.customDef, sel.mode, true);
+    } else {
+      setCustomActive(false);
+      setCustomSaved(false);
+      setTheme(sel.theme);
+      applyTheme(sel.theme, sel.mode);
+    }
   }
 
   return (
@@ -115,10 +156,6 @@ export default function ProfilePage() {
           <Palette size={18} className="text-solar-600" />
           <h2 className="text-sm font-bold text-daylight-700">Theme</h2>
         </div>
-        <p className="text-xs text-stone-500">
-          Pick a colour theme — the FPEL default or one for each of the 8
-          Big Bash League teams. Your choice is saved on this browser.
-        </p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {Object.entries(THEMES).map(([name, def]) => {
             const active = !customActive && theme === name;
@@ -167,11 +204,17 @@ export default function ProfilePage() {
               Active
             </span>
           )}
+          {customSaved && (
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+              Saved
+            </span>
+          )}
         </div>
         <p className="text-xs text-stone-500">
-          Pick your own Primary, Secondary and Accent colours. Applied to
-          this session only — it is <span className="font-semibold">not
-          saved</span>, so reloading restores your selected theme above.
+          Pick your own Primary, Secondary and Accent colours.{" "}
+          <span className="font-semibold">Apply</span> to preview for this
+          session, or <span className="font-semibold">Save</span> to keep it —
+          a saved theme persists across reloads and future sessions.
         </p>
 
         <div className="grid gap-4 sm:grid-cols-3">
@@ -232,10 +275,18 @@ export default function ProfilePage() {
           <button
             onClick={applyCustom}
             disabled={!ready}
-            className="flex items-center gap-1.5 rounded-lg bg-solar-500 px-4 py-2 text-xs font-semibold text-white hover:bg-solar-600 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg border border-solar-300 bg-white px-4 py-2 text-xs font-semibold text-solar-800 hover:bg-solar-50 disabled:opacity-50"
           >
             <Pipette size={13} />
             Apply for this session
+          </button>
+          <button
+            onClick={saveCustom}
+            disabled={!ready}
+            className="flex items-center gap-1.5 rounded-lg bg-solar-500 px-4 py-2 text-xs font-semibold text-white hover:bg-solar-600 disabled:opacity-50"
+          >
+            <Save size={13} />
+            Save theme
           </button>
           <button
             onClick={resetToSaved}

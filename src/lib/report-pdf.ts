@@ -127,7 +127,11 @@ export function generateAgingReportPdf(opts: {
       .fontSize(7)
       .fillColor("#78716c")
       .text(
-        `Generated ${new Date().toLocaleString("en-IN")} · All amounts in INR`,
+        `Generated ${new Date().toLocaleString("en-IN", {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone: "Asia/Kolkata",
+        })} IST · All amounts in INR`,
         MARGIN,
         MARGIN + 32
       );
@@ -424,6 +428,112 @@ export function generateAgingReportPdf(opts: {
   const sorted = [...opts.rows].sort((a, b) => rowTotal(b) - rowTotal(a));
   sorted.forEach((r, i) => drawRow(r, i % 2 === 1));
   drawTotals(sorted);
+
+  // Final page — Top 10 Aging Customers (by outstanding, values in lakhs).
+  const drawTop10 = () => {
+    const map = new Map<string, number>();
+    for (const r of opts.rows) {
+      const key = r.name || r.account;
+      map.set(key, (map.get(key) ?? 0) + rowTotal(r));
+    }
+    const top = [...map.entries()]
+      .map(([name, total]) => ({ name, total }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 10);
+    const grand = top.reduce((s, t) => s + t.total, 0);
+
+    const t10Cols = [
+      { key: "rank", label: "#", width: 34, align: "left" as const },
+      {
+        key: "name",
+        label: "Customer Name",
+        width: 360,
+        align: "left" as const,
+      },
+      {
+        key: "total",
+        label: "Total (In Lakhs)",
+        width: 120,
+        align: "right" as const,
+      },
+    ];
+    const t10W = t10Cols.reduce((s, c) => s + c.width, 0);
+    const t10X = (pageW - t10W) / 2;
+
+    // Header bar
+    let hy = doc.y;
+    doc.rect(t10X, hy, t10W, ROW_H + 2).fill("#0c4a6e");
+    let hx = t10X;
+    doc.font("Helvetica-Bold").fontSize(8).fillColor("#ffffff");
+    for (const c of t10Cols) {
+      doc.text(c.label, hx + 4, hy + 4, {
+        width: c.width - 8,
+        align: c.align,
+        lineBreak: false,
+      });
+      hx += c.width;
+    }
+    doc.y = hy + ROW_H + 2;
+
+    // Rows
+    top.forEach((t, i) => {
+      const y = doc.y;
+      if (i % 2 === 1) doc.rect(t10X, y, t10W, ROW_H).fill("#f5f5f4");
+      const vals: Record<string, string> = {
+        rank: String(i + 1),
+        name: t.name,
+        total: lakhs(t.total),
+      };
+      let x = t10X;
+      doc.font("Helvetica").fontSize(8).fillColor("#1c1917");
+      for (const c of t10Cols) {
+        doc.text(vals[c.key] ?? "", x + 4, y + 4, {
+          width: c.width - 8,
+          align: c.align,
+          lineBreak: false,
+          ellipsis: true,
+        });
+        x += c.width;
+      }
+      doc.y = y + ROW_H;
+    });
+
+    // Total row
+    const ty = doc.y;
+    doc.rect(t10X, ty, t10W, ROW_H + 2).fill("#fde68a");
+    const totals: Record<string, string> = {
+      rank: "",
+      name: "Total",
+      total: lakhs(grand),
+    };
+    let tx = t10X;
+    doc.font("Helvetica-Bold").fontSize(8).fillColor("#78350f");
+    for (const c of t10Cols) {
+      doc.text(totals[c.key] ?? "", tx + 4, ty + 4, {
+        width: c.width - 8,
+        align: c.align,
+        lineBreak: false,
+      });
+      tx += c.width;
+    }
+    doc.y = ty + ROW_H + 2;
+
+    doc
+      .font("Helvetica")
+      .fontSize(6.5)
+      .fillColor("#a8a29e")
+      .text("All figures in INR Lakhs", t10X, doc.y + 5, {
+        width: t10W,
+        align: "right",
+        lineBreak: false,
+      });
+  };
+
+  doc.addPage();
+  doc.y = MARGIN;
+  drawHeader("Top 10 Aging Customers");
+  drawTop10();
+
   doc.end();
 
   return { filePath, fileName, buffer };

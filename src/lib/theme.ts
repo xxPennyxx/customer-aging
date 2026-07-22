@@ -82,6 +82,10 @@ export const THEMES: Record<string, ThemeDef> = {
 
 const SELECTION_KEY = "fpel-aging-theme";
 const VARS_KEY = "fpel-aging-theme-vars";
+const CUSTOM_KEY = "fpel-aging-custom";
+
+/** Sentinel stored as the selection's theme name when a saved custom palette is active. */
+export const CUSTOM_THEME = "__custom__";
 
 /* ------------------------------ colour maths ------------------------------ */
 
@@ -281,8 +285,19 @@ export function buildCssVarsFromDef(
 /* ------------------------------ apply/persist ----------------------------- */
 
 export interface ThemeSelection {
-  theme: string;
+  theme: string; // a named THEMES key, or CUSTOM_THEME
   mode: ThemeMode;
+  customDef?: ThemeDef; // present when theme === CUSTOM_THEME
+}
+
+function isThemeDef(d: unknown): d is ThemeDef {
+  const t = d as Partial<ThemeDef> | null;
+  return (
+    !!t &&
+    typeof t.accent === "string" &&
+    typeof t.secondary === "string" &&
+    typeof t.tertiary === "string"
+  );
 }
 
 export function getStoredTheme(): ThemeSelection {
@@ -291,11 +306,17 @@ export function getStoredTheme(): ThemeSelection {
   }
   try {
     const raw = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? "null");
+    const mode: ThemeMode = raw?.mode === "dark" ? "dark" : "light";
+    // A saved custom palette.
+    if (raw && raw.theme === CUSTOM_THEME) {
+      const def = JSON.parse(localStorage.getItem(CUSTOM_KEY) ?? "null");
+      if (isThemeDef(def)) {
+        return { theme: CUSTOM_THEME, mode, customDef: def };
+      }
+    }
+    // A named theme.
     if (raw && typeof raw.theme === "string" && THEMES[raw.theme]) {
-      return {
-        theme: raw.theme,
-        mode: raw.mode === "dark" ? "dark" : "light",
-      };
+      return { theme: raw.theme, mode };
     }
   } catch {
     // fall through to default
@@ -329,15 +350,40 @@ export function applyTheme(theme: string, mode: ThemeMode): void {
 }
 
 /**
- * Apply a custom palette (primary/accent, secondary, tertiary seeds) for
- * this session only — NOT persisted. Reloading restores the saved theme.
+ * Apply a custom palette (primary/accent, secondary, tertiary seeds).
+ *
+ * With `persist` false (default) it applies for this session only —
+ * reloading restores the saved theme. With `persist` true the palette is
+ * saved: it survives reloads and future sessions (and is restored without
+ * a flash via the boot script, since the computed vars are stored too).
  */
-export function applyCustomTheme(def: ThemeDef, mode: ThemeMode): void {
-  applyThemeVars(buildCssVarsFromDef(def, mode), mode);
+export function applyCustomTheme(
+  def: ThemeDef,
+  mode: ThemeMode,
+  persist = false
+): void {
+  if (typeof window === "undefined") return;
+  const vars = buildCssVarsFromDef(def, mode);
+  applyThemeVars(vars, mode);
+  if (persist) {
+    localStorage.setItem(
+      SELECTION_KEY,
+      JSON.stringify({ theme: CUSTOM_THEME, mode })
+    );
+    localStorage.setItem(CUSTOM_KEY, JSON.stringify(def));
+    localStorage.setItem(
+      VARS_KEY,
+      JSON.stringify({ ...vars, "--color-scheme": mode })
+    );
+  }
 }
 
 /** Re-apply whatever is stored (call once on app start). */
 export function initTheme(): void {
   const sel = getStoredTheme();
-  applyTheme(sel.theme, sel.mode);
+  if (sel.theme === CUSTOM_THEME && sel.customDef) {
+    applyCustomTheme(sel.customDef, sel.mode, true);
+  } else {
+    applyTheme(sel.theme, sel.mode);
+  }
 }

@@ -4,11 +4,19 @@ import { useMemo, useState } from "react";
 import { ArrowUpDown } from "lucide-react";
 import { BUCKETS, rowTotal, type AgingRow } from "@/lib/types";
 import { formatNum } from "@/lib/format";
+import ExportExcelButton from "@/components/ExportExcelButton";
+import { fileTag, type CellValue } from "@/lib/excel";
 
 type SortKey = keyof AgingRow | "total";
 
 /** Page 5 — Customer Wise Aging by Legal Entity. */
-export default function CustomerEntityTable({ rows }: { rows: AgingRow[] }) {
+export default function CustomerEntityTable({
+  rows,
+  asOf,
+}: {
+  rows: AgingRow[];
+  asOf?: string;
+}) {
   const [sortKey, setSortKey] = useState<SortKey>("company");
   const [sortAsc, setSortAsc] = useState(false);
 
@@ -56,8 +64,37 @@ export default function CustomerEntityTable({ rows }: { rows: AgingRow[] }) {
     { key: "total", label: "Total", numeric: true },
   ];
 
+  // Excel export — one row per customer/entity, with a grand-total row (INR).
+  const exportHeaders = headers.map((h) => h.label);
+  const exportRows: CellValue[][] = [
+    ...sorted.map((r) => [
+      r.name || r.account,
+      r.company.toUpperCase(),
+      r.entityName || "",
+      ...BUCKETS.map((b) => Math.round(r[b.key])),
+      Math.round(rowTotal(r)),
+    ]),
+    [
+      "Total",
+      "",
+      "",
+      ...BUCKETS.map((b) => Math.round(totals[b.key])),
+      Math.round(totals.total),
+    ],
+  ];
+
   return (
-    <section className="dash-card card p-0">
+    <div className="space-y-3">
+      <div className="flex justify-end">
+        <ExportExcelButton
+          fileName={`Customer_Wise_Aging_${fileTag(asOf)}.xlsx`}
+          sheetName="Customer Wise Aging"
+          headers={exportHeaders}
+          rows={exportRows}
+          disabled={sorted.length === 0}
+        />
+      </div>
+      <section className="dash-card card p-0">
       <div className="scrollbar-thin max-h-[calc(100vh-16rem)] overflow-auto">
         <table className="w-full min-w-[1180px] text-sm">
           <thead className="sticky top-0 z-10">
@@ -143,6 +180,7 @@ export default function CustomerEntityTable({ rows }: { rows: AgingRow[] }) {
           </tfoot>
         </table>
       </div>
-    </section>
+      </section>
+    </div>
   );
 }

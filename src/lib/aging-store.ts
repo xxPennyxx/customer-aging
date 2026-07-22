@@ -1,6 +1,5 @@
 import Database from "better-sqlite3";
-import path from "path";
-import fs from "fs";
+import { openDatabase } from "@/lib/sqlite";
 import type { AgingRow } from "@/lib/types";
 
 /**
@@ -17,10 +16,7 @@ let db: Database.Database | null = null;
 
 function getDb(): Database.Database {
   if (db) return db;
-  const dir = path.join(process.cwd(), "data");
-  fs.mkdirSync(dir, { recursive: true });
-  db = new Database(path.join(dir, "agingapp.db"));
-  db.pragma("journal_mode = WAL");
+  db = openDatabase("agingapp.db");
   db.exec(`
     CREATE TABLE IF NOT EXISTS snapshots (
       as_of     TEXT PRIMARY KEY,   -- YYYY-MM-DD
