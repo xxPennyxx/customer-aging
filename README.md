@@ -216,7 +216,17 @@ FROM CustAgingStaging
 WHERE AGINGDATE = '2026-06-30'
 ORDER BY 1, 2;
 ```
-
+```sql
+Select DATAAREAID [LegalentityCode],
+FPELSPVParkRelationshipStaging.LEGALENTITYNAME [LEGALENTITYNAME],
+FPELSPVParkRelationshipStaging.DESCRIPTION [Parkname], CUSTACCOUNT ,
+CustName,
+sumofamountduemst[BalAsondate],AGINGPERIOD1  [NotDue],
+AGINGPERIOD2 [0-30], AGINGPERIOD3 [31-60],
+AGINGPERIOD4 [61-90],AGINGPERIOD5  [91-180],AGINGPERIOD6 [180+],AGINGDATE  from CustAgingStaging
+inner join FPELSPVParkRelationshipStaging on FPELSPVParkRelationshipStaging.LEGALENTITYCODE=CustAgingStaging.DATAAREAID 
+where AGINGDATE='2026-06-30' order by 1,2
+```
 **Aging with park name joined in** (what `fetchAging()` runs — latest park
 batch per legal entity code):
 
