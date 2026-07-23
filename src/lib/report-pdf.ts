@@ -12,6 +12,10 @@ import { BUCKETS, rowTotal } from "@/lib/types";
 
 export const REPORTS_DIR = path.join(process.cwd(), "data", "reports");
 
+/** Fourth Partner Energy logo shown at the top-left of every page. */
+const LOGO_PATH = path.join(process.cwd(), "public", "FPEL_logo.png");
+const LOGO_W = 62; // points; height scales from the source aspect ratio
+
 const COLS = [
   { key: "company", label: "Entity", width: 55, align: "left" as const },
   { key: "account", label: "Cust Code", width: 70, align: "left" as const },
@@ -109,18 +113,28 @@ export function generateAgingReportPdf(opts: {
   const tableX = (pageW - tableW) / 2;
 
   const drawHeader = (section?: string) => {
+    // Fourth Partner Energy logo, top-left. Text is shifted right to clear it.
+    let textX = MARGIN;
+    if (fs.existsSync(LOGO_PATH)) {
+      try {
+        doc.image(LOGO_PATH, MARGIN, MARGIN, { width: LOGO_W });
+        textX = MARGIN + LOGO_W + 12;
+      } catch {
+        /* fall back to no logo if the image can't be decoded */
+      }
+    }
     doc
       .font("Helvetica-Bold")
       .fontSize(14)
       .fillColor("#0c4a6e")
-      .text("Fourth Partner Energy — Customer Aging Report", MARGIN, MARGIN);
+      .text("Fourth Partner Energy — Customer Aging Report", textX, MARGIN);
     doc
       .font("Helvetica")
       .fontSize(10)
       .fillColor("#b45309")
       .text(
         `${section ? `${section} — ` : ""}as of ${fmtDmy(opts.asOf)}`,
-        MARGIN,
+        textX,
         MARGIN + 18
       );
     doc
@@ -132,7 +146,7 @@ export function generateAgingReportPdf(opts: {
           timeStyle: "short",
           timeZone: "Asia/Kolkata",
         })} IST · All amounts in INR`,
-        MARGIN,
+        textX,
         MARGIN + 32
       );
     doc.y = MARGIN + 48;

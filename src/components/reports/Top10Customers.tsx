@@ -58,6 +58,7 @@ export default function Top10Customers({
           sheetName="Top 10"
           headers={exportHeaders}
           rows={exportRows}
+          asOf={asOf}
           disabled={top.length === 0}
         />
       </div>

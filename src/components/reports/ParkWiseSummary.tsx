@@ -126,6 +126,7 @@ export default function ParkWiseSummary({
           sheetName="Park Wise Summary"
           headers={exportHeaders}
           rows={exportRows}
+          asOf={asOf}
           disabled={groups.length === 0}
         />
       </div>

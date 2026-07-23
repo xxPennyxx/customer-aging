@@ -91,6 +91,7 @@ export default function CustomerEntityTable({
           sheetName="Customer Wise Aging"
           headers={exportHeaders}
           rows={exportRows}
+          asOf={asOf}
           disabled={sorted.length === 0}
         />
       </div>

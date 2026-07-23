@@ -106,6 +106,7 @@ export default function AgingSummaryTable({
           sheetName="Aging Summary"
           headers={exportHeaders}
           rows={exportRows}
+          asOf={asOf}
           disabled={aggregated.length === 0}
         />
       </div>
